@@ -133,6 +133,12 @@ From the repo: `npm run local` (same thing). The zip is rebuilt automatically by
 
 **Network notes:** use a normal (not "guest") Wi-Fi so devices can see each other, and give the server a fixed address on the router if you can. The server only answers to its IP address, `localhost`, `.local`/`.lan` names, the computer's own name, or names you add with `SPOTLIGHT_HOSTS`, and only to pages it served itself. Over plain http, browsers don't keep an offline copy of the app shell, so keep the app open on each tablet; scores are saved on the tablet either way. Put `cert.pem` and `key.pem` in `spotlight-data/` to serve https instead.
 
+## Older tablets and browsers
+
+The app is written in modern JavaScript, but every deploy (and the local server download) rewrites it for older browsers with `tools/legacy-build.sh` (esbuild, 2017-level JavaScript), and `public/legacy.js` fills in the few newer browser features it uses. So older tablets with an older Chrome or Samsung Internet (roughly 2017 or later) can run it. If a browser is older still, it shows "This browser is too old for Spotlight" with how to update, instead of a blank screen.
+
+To check the rewrite locally: `ESBUILD=/path/to/esbuild tools/legacy-build.sh <folder>` rewrites `app.js`, `qr.js`, `sw.js` and `site.js` in that folder.
+
 ## The website
 
 `site/` is the customer website, served at the root of the domain: home, pricing, docs and support. The judging app (`public/`) is served at `/app/`. The Pages workflow puts the two together.

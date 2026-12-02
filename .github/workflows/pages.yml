@@ -3,7 +3,7 @@ name: Deploy site and app to GitHub Pages
 on:
   push:
     branches: [main]
-    paths: ['public/**', 'site/**', '.github/workflows/pages.yml']
+    paths: ['public/**', 'site/**', 'tools/legacy-build.sh', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -30,6 +30,13 @@ jobs:
           mkdir _site
           cp -r site/. _site/
           cp -r public _site/app
+
+      # Older tablets run older browsers: rewrite newer JavaScript syntax so they can run it too.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Make the JavaScript readable by older browsers
+        run: bash tools/legacy-build.sh _site _site/app
 
       - name: Point the app at the API
         env:

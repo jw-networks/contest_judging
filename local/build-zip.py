@@ -27,6 +27,17 @@ for base in ('worker/src', 'public'):
             rel = os.path.relpath(os.path.join(d, f), ROOT).replace(os.sep, '/')
             items.append((rel, rel, False))
 
+# Older tablets run older browsers: ship the app's JavaScript rewritten for them (tools/legacy-build.sh).
+# Needs npx (or ESBUILD=/path/to/esbuild); if that isn't available, the modern files are used, with a warning.
+import shutil, tempfile
+LEGACY = tempfile.mkdtemp(prefix='spotlight-legacy-')
+for f in ('app.js', 'qr.js', 'sw.js'): shutil.copy(os.path.join(ROOT, 'public', f), os.path.join(LEGACY, f))
+try:
+    subprocess.run(['bash', os.path.join(ROOT, 'tools', 'legacy-build.sh'), LEGACY], check=True, stdout=subprocess.DEVNULL)
+    items = [(os.path.join(LEGACY, os.path.basename(src)) if src in ('public/app.js', 'public/qr.js', 'public/sw.js') else src, dst, exe) for src, dst, exe in items]
+except Exception as e:
+    print(f'warning: could not rewrite the app for older browsers ({e}); packaging the modern files', file=sys.stderr)
+
 # Node.js runtime: dist/node-<target>/ holds node.exe + LICENSE (Windows) or bin/node + LICENSE.
 node_note = ''
 if target:
@@ -46,7 +57,7 @@ with zipfile.ZipFile(OUT, 'w', zipfile.ZIP_DEFLATED) as z:
         info.create_system = 3  # unix, so the permission bits below are honoured
         info.external_attr = ((0o755 if exe else 0o644) | stat.S_IFREG) << 16
         info.compress_type = zipfile.ZIP_DEFLATED
-        with open(os.path.join(ROOT, src), 'rb') as fh: z.writestr(info, fh.read())
+        with open(src if os.path.isabs(src) else os.path.join(ROOT, src), 'rb') as fh: z.writestr(info, fh.read())
     v = zipfile.ZipInfo(TOP + 'VERSION.txt', date_time=now); v.external_attr = (0o644 | stat.S_IFREG) << 16
     z.writestr(v, f'Spotlight local server\nBuilt {time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())} from commit {commit()}\n{node_note}')
 print(f'{OUT}  ({os.path.getsize(OUT) // 1024} KB, {len(items) + 1} files)')

@@ -6,7 +6,7 @@ name: Build local server download
 on:
   push:
     branches: [main]
-    paths: ['public/**', 'worker/src/**', 'worker/package.json', 'local/**', 'package.json', '.github/workflows/local-server.yml']
+    paths: ['public/**', 'tools/legacy-build.sh', 'worker/src/**', 'worker/package.json', 'local/**', 'package.json', '.github/workflows/local-server.yml']
   workflow_dispatch:
 
 permissions:
