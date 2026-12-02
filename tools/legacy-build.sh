@@ -11,4 +11,10 @@ for dir in "$@"; do
     $ESBUILD "$dir/$f" --target=es2017 --charset=utf8 --legal-comments=inline --log-level=warning --outfile="$dir/$f" --allow-overwrite
     echo "  made $dir/$f readable by older browsers"
   done
+  # Styles too: newer shorthands like inset become ones older browsers know.
+  for f in styles.css site.css; do
+    [ -f "$dir/$f" ] || continue
+    $ESBUILD "$dir/$f" --target=chrome61,safari12 --charset=utf8 --log-level=warning --outfile="$dir/$f" --allow-overwrite
+    echo "  made $dir/$f readable by older browsers"
+  done
 done

@@ -790,10 +790,23 @@ function syncMenu() {
     h('p.muted.small', `Server: ${serverBase() || location.origin}`),
     h('p.muted.small', `Unsynced changes on this device: ${n}`),
     h('p.muted.small', `Last successful sync: ${S.lastSync ? fmtTime(S.lastSync) : 'not yet this session'}`),
+    deviceProblems(),
   ), [
     h('button.btn', { onclick: () => { sync({ full: true }); toast('Full refresh requested'); } }, 'Full refresh'),
     h('button.btn.primary', { onclick: () => sync() }, 'Sync now'),
   ]);
+}
+// Recent errors on this device (kept by legacy.js), and which browser this is: for support.
+function deviceProblems() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem('cj-errors') || '[]'); } catch { /* ignore */ }
+  const ua = navigator.userAgent, b = (ua.match(/SamsungBrowser\/[\d.]+|Edg\/\d+|Firefox\/\d+|Chrome\/\d+|Version\/[\d.]+ Safari/) || [''])[0].replace('/', ' ');
+  return h('details.small.device-info',
+    h('summary', `This device: ${b || 'unknown browser'}${document.documentElement.classList.contains('lite') ? ' (light mode)' : ''}${list.length ? ` · ${list.length} recent problem${list.length === 1 ? '' : 's'}` : ''}`),
+    h('div.stack', { style: { marginTop: '8px' } },
+      h('code', { style: { whiteSpace: 'normal', wordBreak: 'break-all', fontSize: '12px' } }, ua),
+      ...list.slice().reverse().map(e => h('div', h('b', fmtTime(Date.parse(e.at))), ' ', e.msg, e.where ? ` (${e.where})` : '')),
+      list.length ? h('div', h('button.btn.sm.ghost', { onclick: ev => { try { localStorage.removeItem('cj-errors'); } catch { /* ignore */ } ev.target.closest('details').remove(); } }, 'Clear')) : null));
 }
 let forcing = false;
 function forcePasswordChange() {

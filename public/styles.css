@@ -366,7 +366,7 @@ tr.click:hover td { background: var(--panel-2); }
 .banner.info .tag { color: var(--cyan); }
 
 /* ---------------------------------------------------------- stage control */
-.stage-clock { font-size: clamp(64px, 11vw, 116px); font-weight: 800; font-variant-numeric: tabular-nums; line-height: .95; letter-spacing: -.01em; }
+.stage-clock { font-size: 96px; font-size: clamp(64px, 11vw, 116px); font-weight: 800; font-variant-numeric: tabular-nums; line-height: .95; letter-spacing: -.01em; }
 .stage-clock.warn { color: var(--warn); }
 .stage-clock.over { color: var(--bad); }
 .progress { height: 8px; background: var(--teal-dark); overflow: hidden; }
@@ -391,7 +391,7 @@ tr.click:hover td { background: var(--panel-2); }
 .monitor .who .name { font-size: 8vh; font-weight: 800; line-height: 1; text-transform: uppercase; letter-spacing: .01em; }
 .monitor .who .char { font-size: 4vh; color: #bbb; margin-top: .6vh; text-transform: uppercase; letter-spacing: .06em; }
 .monitor .clock { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.monitor .clock .t { font-size: min(38vh, 30vw); font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; letter-spacing: -.02em; }
+.monitor .clock .t { font-size: 30vw; font-size: min(38vh, 30vw); font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; letter-spacing: -.02em; }
 .monitor .clock .s { font-size: 5vh; font-weight: 800; letter-spacing: .3em; margin-top: 1vh; min-height: 5.5vh; color: var(--cyan); }
 .monitor.warn .clock .t { color: var(--warn); }
 .monitor.warn .clock .s { color: var(--warn); }
@@ -416,7 +416,7 @@ tr.click:hover td { background: var(--panel-2); }
 
 /* ---------------------------------------------------------- modal & toast */
 .modal-back { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; overflow-y: auto; background: rgba(0, 0, 0, .7); }
-.modal { width: min(640px, 100%); padding: 20px; background: var(--panel); border-top: 3px solid var(--cyan); box-shadow: 0 20px 60px rgba(0, 0, 0, .6); }
+.modal { width: 100%; max-width: 640px; width: min(640px, 100%); padding: 20px; background: var(--panel); border-top: 3px solid var(--cyan); box-shadow: 0 20px 60px rgba(0, 0, 0, .6); }
 .modal .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; flex-wrap: wrap; }
 @media (max-width: 600px) {
   .modal-back { align-items: flex-end; padding: 0; }
@@ -429,7 +429,7 @@ tr.click:hover td { background: var(--panel-2); }
   font-weight: 800; font-size: 17px; letter-spacing: .08em; text-transform: uppercase; font-stretch: 75%; font-variation-settings: "wdth" 75; }
 .sheet-list a.active { border-left-color: var(--cyan); background: var(--teal-deep); }
 .sheet-list svg { width: 22px; height: 22px; color: var(--cyan); }
-#toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 6px; align-items: center; width: min(560px, 92vw); }
+#toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 6px; align-items: center; width: 92vw; max-width: 560px; width: min(560px, 92vw); }
 .toast { width: 100%; padding: 12px 14px; background: var(--panel-2); border-left: 4px solid var(--line-2); box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
 .toast.ok { border-left-color: var(--cyan); }
 .toast.warn { border-left-color: var(--warn); }
@@ -446,10 +446,10 @@ tr.click:hover td { background: var(--panel-2); }
 .cols-show { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 @media (max-width: 860px) { .cols-show { grid-template-columns: minmax(0, 1fr); } }
 .show-now { border-top-width: 3px; }
-.show-name { font-size: clamp(28px, 4vw, 44px); margin: 4px 0 2px; }
+.show-name { font-size: 36px; font-size: clamp(28px, 4vw, 44px); margin: 4px 0 2px; }
 .show-next-name { font-size: 22px; margin: 4px 0 2px; color: var(--text); letter-spacing: .02em; }
 .show-next-name::after { display: none; }
-.show-clock { font-size: clamp(56px, 8vw, 96px); margin: 10px 0 0; }
+.show-clock { font-size: 80px; font-size: clamp(56px, 8vw, 96px); margin: 10px 0 0; }
 .show-fields { display: grid; gap: 12px; margin-top: 14px; }
 .show-field { padding: 10px 12px; background: var(--panel-2); border-left: 3px solid var(--teal); }
 .show-field .v { font-size: 16px; line-height: 1.45; white-space: pre-wrap; }
@@ -738,3 +738,9 @@ pre.handover { margin: 0; padding: 12px; white-space: pre-wrap; font: 600 14px/1
 .crew-add { grid-template-columns: 1fr auto auto auto; }
 @media (max-width: 760px) { .ev-role-row, .crew-row, .crew-add { grid-template-columns: 1fr; } }
 input[type=date]::-webkit-calendar-picker-indicator { filter: invert(.85); cursor: pointer; }
+
+/* Older or low-memory devices (html.lite, set by legacy.js): skip the effects that make them repaint the whole
+   page, which can crash an old tablet's browser when it rotates. */
+html.lite body { background-attachment: scroll; }
+html.lite .topbar, html.lite .tabbar { backdrop-filter: none; -webkit-backdrop-filter: none; background: #151515; }
+html.lite .stage-light, html.lite .live i { animation: none; }

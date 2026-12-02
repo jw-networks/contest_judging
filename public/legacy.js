@@ -50,6 +50,48 @@
     return o;
   };
 
+  // ---- Older or low-memory devices: html.lite turns off heavy visual effects (see styles.css).
+  var oldBrowser = !(w.CSS && w.CSS.supports && w.CSS.supports('inset', '0'));
+  var lowMemory = navigator.deviceMemory && navigator.deviceMemory <= 2;
+  if (oldBrowser || lowMemory) document.documentElement.className += ' lite';
+
+  // ---- Problems on this device: keep the last few errors (for support), and on older devices show them,
+  // so a screenshot tells us what went wrong.
+  function report(msg, where) {
+    try {
+      var list = JSON.parse(localStorage.getItem('cj-errors') || '[]');
+      list.push({ at: new Date().toISOString(), msg: String(msg).slice(0, 300), where: where || '', ua: navigator.userAgent });
+      localStorage.setItem('cj-errors', JSON.stringify(list.slice(-10)));
+    } catch (x) { /* storage full or blocked */ }
+    if (!(oldBrowser || lowMemory) || !document.body) return;
+    var bar = document.getElementById('err-bar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'err-bar';
+      bar.style.cssText = 'position:fixed;left:8px;right:8px;top:8px;z-index:99;padding:10px 40px 10px 12px;background:#3a1416;border:1px solid #ff6b6f;color:#ffd6d7;font:13px/1.4 sans-serif';
+      var x = document.createElement('button');
+      x.textContent = '\u00d7'; x.setAttribute('aria-label', 'Dismiss');
+      x.style.cssText = 'position:absolute;right:6px;top:4px;background:none;border:0;color:#fff;font-size:22px';
+      x.onclick = function () { bar.parentNode && bar.parentNode.removeChild(bar); };
+      bar.appendChild(x);
+      bar.appendChild(document.createElement('div'));
+      document.body.appendChild(bar);
+    }
+    bar.lastChild.textContent = 'Something went wrong on this device: ' + msg + (where ? ' (' + where + ')' : '') + '. If it keeps happening, send a screenshot of this to Spotlight support.';
+  }
+  w.addEventListener('error', function (e) {
+    if (!e || !e.message) return;
+    var f = (e.filename || '').split('/').pop();
+    report(e.message, f ? f + ':' + e.lineno + ':' + e.colno : '');
+  });
+  w.addEventListener('unhandledrejection', function (e) {
+    var r = e && e.reason;
+    var msg = r && (r.message || String(r));
+    // Network errors while offline are normal; don't alarm anyone about those.
+    if (!msg || /fetch|network|load failed|timeout|abort/i.test(msg)) return;
+    report(msg, 'promise');
+  });
+
   // ---- If the app can't start (a browser too old even for this), say so plainly.
   var failed = false;
   function chromeVersion() {
