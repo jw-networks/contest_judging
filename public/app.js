@@ -802,7 +802,7 @@ function deviceProblems() {
   try { list = JSON.parse(localStorage.getItem('cj-errors') || '[]'); } catch { /* ignore */ }
   const ua = navigator.userAgent, b = (ua.match(/SamsungBrowser\/[\d.]+|Edg\/\d+|Firefox\/\d+|Chrome\/\d+|Version\/[\d.]+ Safari/) || [''])[0].replace('/', ' ');
   return h('details.small.device-info',
-    h('summary', `This device: ${b || 'unknown browser'}${document.documentElement.classList.contains('lite') ? ' (light mode)' : ''}${list.length ? ` · ${list.length} recent problem${list.length === 1 ? '' : 's'}` : ''}`),
+    h('summary', `This device: Spotlight ${APP_VERSION.replace('spotlight-', '')}, ${b || 'unknown browser'}${document.documentElement.classList.contains('lite') ? ' (light mode)' : ''}${list.length ? ` · ${list.length} recent problem${list.length === 1 ? '' : 's'}` : ''}`),
     h('div.stack', { style: { marginTop: '8px' } },
       h('code', { style: { whiteSpace: 'normal', wordBreak: 'break-all', fontSize: '12px' } }, ua),
       ...list.slice().reverse().map(e => h('div', h('b', fmtTime(Date.parse(e.at))), ' ', e.msg, e.where ? ` (${e.where})` : '')),
@@ -3488,9 +3488,33 @@ function importBox() {
     }, 'Import')));
 }
 
+// ============================================================ app updates
+// The app is saved on the device so it works offline. When a new version is published, the service worker
+// downloads it in the background; once it's ready we offer a reload (never forced: someone may be mid-score).
+const APP_VERSION = 'spotlight-v46'; // keep in step with VERSION in sw.js
+function showUpdateBar() {
+  if (document.getElementById('update-bar')) return;
+  const bar = h('div#update-bar.update-bar', { role: 'status' },
+    h('span', 'A new version of Spotlight is ready.'),
+    h('button.btn.sm.primary', { onclick: async () => { try { await saveNow(); } catch { /* reload anyway */ } location.reload(); } }, 'Reload now'),
+    h('button.btn.sm.ghost', { onclick: () => bar.remove() }, 'Later'));
+  document.body.appendChild(bar);
+}
+function watchForUpdates() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  const hadController = !!navigator.serviceWorker.controller; // first visit: nothing to replace
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) showUpdateBar(); });
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    let last = Date.now();
+    const check = () => { if (navigator.onLine !== false) { last = Date.now(); reg.update().catch(() => {}); } };
+    setInterval(check, 30 * 60 * 1000);                       // apps left open all day still hear about updates
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - last > 5 * 60 * 1000) check(); });
+  }).catch(() => {});
+}
+
 // ============================================================ boot
 (async function boot() {
-  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+  watchForUpdates();
   connectEvents();
   try {
     let tabUser = null; try { tabUser = sessionStorage.getItem('cj-active'); } catch {}
