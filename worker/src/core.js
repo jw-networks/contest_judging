@@ -1273,6 +1273,7 @@ ${r.comments.length ? `<p style="margin:0 0 6px;font-size:13px;font-weight:700;l
       const token = 'ct_' + randHex(24);
       const now = Date.now();
       p.ctSessions = [...(p.ctSessions || []).filter(t => t.exp > now).slice(-4), { h: await sha256(token), exp: now + 60 * 86400_000 }];
+      if (!p.ctSignedInAt) { p.ctSignedInAt = now; p.rev = this.bump(); this.flags.rev = true; } // so organizers can see who has signed in
       this.dirty.add('c:participants');
       return json(200, { token, entry: this.entryView(p, c) });
     }
@@ -1297,7 +1298,15 @@ ${r.comments.length ? `<p style="margin:0 0 6px;font-size:13px;font-weight:700;l
       const ids = Array.isArray(body.ids) ? new Set(body.ids.map(String)) : null;
       const base = this.appBase(body.appBase);
       const wantEmail = !!body.email && this.emailOn && base;
-      let list = Object.values(db.data.participants).filter(p => p.contestId === c.id && !p.deleted && !['withdrawn', 'declined'].includes(p.status) && (ids ? ids.has(p.id) : !p.ctHash));
+      // resend: email everyone who has a login but hasn't signed in or been emailed yet. Passwords aren't kept,
+      // so each of them gets a new one (any slip printed for them stops working).
+      const resend = !!body.resend && wantEmail;
+      if (body.resend && !wantEmail) throw new HttpError(400, 'Email isn\'t set up on this server');
+      const now = Date.now();
+      const signedIn = p => !!p.ctSignedInAt || (p.ctSessions || []).some(t => t.exp > now);
+      const wanted = p => p.contestId === c.id && !p.deleted && !['withdrawn', 'declined'].includes(p.status) && (ids ? ids.has(p.id)
+        : resend ? (p.ctHash && !signedIn(p) && (!p.loginEmailedAt || body.again)) : !p.ctHash);
+      let list = Object.values(db.data.participants).filter(wanted);
       if (wantEmail) list = list.filter(p => validEmail(p.email)).slice(0, 20); // a batch: the app calls again for the rest
       const out = [];
       const { contest, event } = this.contestBits(c);
@@ -1308,10 +1317,11 @@ ${r.comments.length ? `<p style="margin:0 0 6px;font-size:13px;font-weight:700;l
           lines: [`${p.title || p.name || ''}${p.character ? ` as ${p.character}` : ''} · ${contest}${event ? ` at ${event}` : ''}`, `Contestant ID: ${p.loginId}`, `Password: ${password}`,
             'Sign in to tell the emcee how to say your name, write your intro, and see your judges\' feedback after the show.'],
           button: { label: 'Sign in', url: `${base}me/${p.loginId}` } }), 'Contestant login email');
+        if (emailed) { p.loginEmailedAt = Date.now(); p.rev = this.bump(); }
         out.push({ id: p.id, number: p.number, name: p.name || '', character: p.character || '', title: p.title || '', email: p.email || '', loginId: p.loginId, password, emailed });
       }
-      if (out.length) this.audit(u, 'contestant.logins', { contestId: c.id, label: `${out.length} contestant login${out.length === 1 ? '' : 's'} ${ids ? 'reset' : 'made'}${wantEmail ? `, ${out.filter(x => x.emailed).length} emailed` : ''}` });
-      const remaining = wantEmail ? Object.values(db.data.participants).filter(p => p.contestId === c.id && !p.deleted && !['withdrawn', 'declined'].includes(p.status) && !p.ctHash && validEmail(p.email) && (!ids || ids.has(p.id))).length : 0;
+      if (out.length) this.audit(u, 'contestant.logins', { contestId: c.id, label: `${out.length} contestant login${out.length === 1 ? '' : 's'} ${ids ? 'reset' : resend ? 'resent with new passwords' : 'made'}${wantEmail ? `, ${out.filter(x => x.emailed).length} emailed` : ''}` });
+      const remaining = wantEmail ? Object.values(db.data.participants).filter(p => wanted(p) && validEmail(p.email)).length : 0;
       return json(200, { logins: out, remaining });
     }
     if (route === 'POST /api/feedback/email') {

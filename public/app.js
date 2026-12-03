@@ -2329,8 +2329,8 @@ function viewSetup() {
 
     h('div.panel.stack', h('h3', `Import ${W.many}`),
       h('p.small.muted', 'Paste rows from a spreadsheet or choose a CSV file. First row must be headers. Recognised columns: ' + (isMakers()
-        ? 'number, entry title, maker, category, materials, judge notes, notes, contact, checked in.'
-        : 'number, name, character, series, division, judge notes, notes, contact, music, lighting, intro, pronunciation, checked in.')),
+        ? 'number, entry title, maker, category, materials, judge notes, notes, email, phone, contact, checked in.'
+        : 'number, name, character, series, division, judge notes, notes, email, phone, contact, music, lighting, intro, pronunciation, checked in.') + ' To add details such as email addresses to entries you already have, choose "Update" below and include a number column.'),
       importBox(),
       h('div', h('button.btn.ghost.sm', { onclick: () => download(isMakers() ? 'makers-entries-template.csv' : 'contestant-template.csv', isMakers()
         ? 'number,entry title,maker,category,materials,judge notes,notes,contact\n1,Mjolnir replica,Sam Lee,Props,"EVA foam, resin, LEDs","Build log in binder",Fragile - table 4,sam@example.com\n'
@@ -2381,17 +2381,25 @@ async function makeLogins(opts, title) {
   } catch (e) { toast(e.status ? e.message : 'You need to be online to make logins', 'bad'); }
   sync();
   if (all.length) showNewLogins(all, title);
+  else if (opts.resend) toast('Nobody left to email: everyone with an email address has signed in or been emailed already.', 'ok');
   else if (!opts.email) toast('Everyone already has a login. Use New password on someone\'s entry to reset theirs.', 'ok');
   return all;
 }
 function contestantLoginsPanel(online) {
   const ps = participants().filter(p => !['withdrawn', 'declined'].includes(p.status));
   const have = ps.filter(p => p.loginId).length, missing = ps.filter(p => !p.loginId), missingEmail = missing.filter(p => p.email);
+  const signedIn = ps.filter(p => p.ctSignedInAt).length, emailed = ps.filter(p => p.loginEmailedAt).length;
+  // People who have a login but haven't used it or been emailed it: email them (with a new password, since passwords aren't kept).
+  const toResend = ps.filter(p => p.loginId && p.email && !p.ctSignedInAt && !p.loginEmailedAt);
+  const noEmail = ps.filter(p => !p.email).length;
   return h('div.panel.stack',
     h('h3', 'Contestant logins'),
     h('p.small.muted', `Contestants sign in at ${contestantSignInUrl().replace(/^https?:\/\//, '')} with an ID and password${isMakers() ? ' to see their feedback after the show.' : ' to tell the emcee how to say their name, write their intro, and see their feedback after the show.'} People who sign up online get theirs straight away. Feedback is shown once you turn it on in Results.`),
-    h('p.small', `${have} of ${ps.length} ${ps.length === 1 ? 'entry has' : 'entries have'} a login.`),
+    h('p.small', `${have} of ${ps.length} ${ps.length === 1 ? 'entry has' : 'entries have'} a login.${emailed ? ` ${emailed} emailed.` : ''}${signedIn ? ` ${signedIn} signed in.` : ''}${noEmail ? ` ${noEmail} without an email address.` : ''}`),
     h('div.row',
+      S.emailOn && toResend.length ? h('button.btn', { disabled: !online, onclick: () => {
+        if (confirm(`Email logins to ${toResend.length} ${toResend.length === 1 ? 'contestant' : 'contestants'} who already have one but haven't signed in?\n\nThey'll each get a new password by email, so any slips you've printed for them stop working. People who have already signed in aren't touched.`)) makeLogins({ email: true, resend: true }, 'Logins emailed');
+      } }, `Email logins to ${toResend.length} who haven't signed in`) : null,
       S.emailOn && missingEmail.length ? h('button.btn', { disabled: !online, onclick: () => { if (confirm(`Email logins to ${missingEmail.length} ${missingEmail.length === 1 ? 'contestant' : 'contestants'} who have an email address?`)) makeLogins({ email: true }, 'Logins emailed'); } }, `Email logins (${missingEmail.length} with an email)`) : null,
       h('button.btn', { disabled: !online || !missing.length, onclick: () => makeLogins({}, 'New contestant logins') }, missing.length ? `Make logins for the rest (${missing.length})` : 'Everyone has a login')),
     !online ? h('p.small.muted', 'You need to be online to make logins.') : null);
@@ -3458,24 +3466,48 @@ function importBox() {
   const ta = h('textarea', { rows: 6, placeholder: makers ? 'number,entry title,maker,category,materials\n1,Mjolnir replica,Sam Lee,Props,EVA foam' : heatsOn() ? 'number,name,character,series,division,heat\n1,Jane Doe,Aloy,Horizon Zero Dawn,Novice,2' : 'number,name,character,series,division\n1,Jane Doe,Aloy,Horizon Zero Dawn,Novice', oninput: e => { ui.importText = e.target.value; } }, ui.importText);
   const file = h('input', { type: 'file', accept: '.csv,.tsv,.txt', onchange: async e => { ta.value = ui.importText = await e.target.files[0].text(); } });
   const preview = h('div.small.muted');
-  const COMMON = { number: 'number', '#': 'number', 'entry #': 'number', 'contestant #': 'number', 'judge notes': 'judgeNotes', judgenotes: 'judgeNotes', 'build notes': 'judgeNotes', notes: 'notes', 'staff notes': 'notes', contact: 'contact', email: 'contact', phone: 'contact', 'checked in': 'checkedIn', checkedin: 'checkedIn', division: 'division', category: 'division',
+  const COMMON = { number: 'number', '#': 'number', 'entry #': 'number', 'contestant #': 'number', 'judge notes': 'judgeNotes', judgenotes: 'judgeNotes', 'build notes': 'judgeNotes', notes: 'notes', 'staff notes': 'notes', contact: 'contact', email: 'email', 'e-mail': 'email', 'email address': 'email', phone: 'phone', 'phone number': 'phone', 'checked in': 'checkedIn', checkedin: 'checkedIn', division: 'division', category: 'division',
     heat: 'heat', 'heat #': 'heat', 'heat number': 'heat', 'heat no': 'heat', 'walk-up': 'walkUp', 'walk up': 'walkUp', walkup: 'walkUp', 'walk-in': 'walkUp', 'walk in': 'walkUp' };
   const MAP = makers
     ? { ...COMMON, entry: 'title', 'entry title': 'title', title: 'title', piece: 'title', maker: 'name', name: 'name', 'maker name': 'name', materials: 'materials', 'materials & techniques': 'materials', techniques: 'materials' }
     : { ...COMMON, entry: 'number', name: 'name', cosplayer: 'name', 'badge name': 'name', 'cosplay name': 'name', character: 'character', series: 'series', source: 'series', franchise: 'series',
       music: 'music', 'music cue': 'music', sound: 'music', lighting: 'lighting', lights: 'lighting', intro: 'intro', 'emcee intro': 'intro', pronunciation: 'pronunciation', 'say it': 'pronunciation' };
+  const updating = () => ui.importMode === 'update';
   const parse = () => {
     const rows = parseCSV(ta.value.trim());
     if (rows.length < 2) return [];
     const cols = rows[0].map(c => MAP[c.trim().toLowerCase()] || null);
-    return rows.slice(1).map(r => { const o = {}; cols.forEach((k, i) => { if (k && r[i] != null) o[k] = r[i].trim(); }); return o; }).filter(o => o.name || o.title);
+    return rows.slice(1).map(r => { const o = {}; cols.forEach((k, i) => { if (k && r[i] != null && r[i].trim() !== '') o[k] = r[i].trim(); }); return o; })
+      .filter(o => updating() ? o.number : (o.name || o.title));
   };
-  return h('div.stack', file, ta, preview, h('div.row',
-    h('button.btn', { onclick: () => { const r = parse(); preview.textContent = r.length ? `${r.length} ${W.many} found. First: ${partLabel(r[0])}${partSub(r[0]) ? ' · ' + partSub(r[0]) : ''}` : `Nothing recognised — check the header row has a "${makers ? 'entry title or maker' : 'name'}" column.`; } }, 'Preview'),
+  // Update mode: fill in details on entries you already have, matched by number. Blank cells change nothing.
+  const byNumber = () => new Map(participants().map(p => [String(p.number).trim(), p]));
+  const runUpdate = r => {
+    const have = byNumber();
+    const hits = r.filter(o => have.has(String(o.number))), misses = r.filter(o => !have.has(String(o.number)));
+    const fields = [...new Set(hits.flatMap(o => Object.keys(o)))].filter(k => !['number', 'heat', 'walkUp', 'checkedIn'].includes(k));
+    if (!hits.length) { toast(`None of those numbers match an entry in ${settings().name}`, 'bad'); return; }
+    if (!fields.length) { toast('Nothing to update: add a column such as email next to the number', 'bad'); return; }
+    if (!confirm(`Update ${hits.length} ${hits.length === 1 ? W.one : W.many} in ${settings().name}? This fills in: ${fields.join(', ')}.${misses.length ? `\n\n${misses.length} row${misses.length === 1 ? '' : 's'} (#${misses.map(o => o.number).join(', #')}) don't match an entry and will be skipped.` : ''}`)) return;
+    let changed = 0;
+    for (const o of hits) {
+      const p = have.get(String(o.number)), patch = {};
+      for (const k of fields) if (o[k] != null && o[k] !== (p[k] ?? '')) patch[k] = o[k];
+      if (Object.keys(patch).length) { mutate('participants', p.id, patch); changed++; }
+    }
+    ta.value = ui.importText = '';
+    toast(`Updated ${changed} ${changed === 1 ? W.one : W.many}${hits.length - changed ? ` (${hits.length - changed} already up to date)` : ''}${misses.length ? `. Skipped ${misses.length} that didn't match` : ''}`, misses.length ? 'bad' : 'ok');
+  };
+  const mode = h('select', { 'aria-label': 'What to do', onchange: e => { ui.importMode = e.target.value; } },
+    h('option', { value: 'add', selected: !updating() }, `Add as new ${W.many}`),
+    h('option', { value: 'update', selected: updating() }, `Update ${W.many} I already have (matched by number)`));
+  return h('div.stack', file, ta, h('label.field', h('span', 'Rows are'), mode), preview, h('div.row',
+    h('button.btn', { onclick: () => { const r = parse(); if (updating()) { const have = byNumber(); const n = r.filter(o => have.has(String(o.number))).length; preview.textContent = r.length ? `${n} of ${r.length} rows match an existing ${W.one} by number.` : 'Nothing recognised: check the header row has a "number" column.'; return; } preview.textContent = r.length ? `${r.length} ${W.many} found. First: ${partLabel(r[0])}${partSub(r[0]) ? ' · ' + partSub(r[0]) : ''}` : `Nothing recognised — check the header row has a "${makers ? 'entry title or maker' : 'name'}" column.`; } }, 'Preview'),
     h('button.btn.primary', {
       onclick: () => {
         const r = parse();
         if (!r.length) { toast('Nothing to import', 'bad'); return; }
+        if (updating()) { runUpdate(r); return; }
         const existing = new Set(participants().map(p => String(p.number)));
         const dup = r.filter(o => o.number && existing.has(String(o.number))).length;
         const H = settings().heats || 0;
@@ -3510,7 +3542,7 @@ function importBox() {
 // ============================================================ app updates
 // The app is saved on the device so it works offline. When a new version is published, the service worker
 // downloads it in the background; once it's ready we offer a reload (never forced: someone may be mid-score).
-const APP_VERSION = 'spotlight-v47'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'spotlight-v48'; // keep in step with VERSION in sw.js
 function showUpdateBar() {
   if (document.getElementById('update-bar')) return;
   const bar = h('div#update-bar.update-bar', { role: 'status' },
