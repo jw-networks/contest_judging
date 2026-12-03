@@ -174,17 +174,30 @@ const evRoleOf = (u, eid) => {
   const ev = S.data.events?.[eid];
   return ev && !ev.deleted ? e.role : null;
 };
-const userRoleIn = (u, cid) => {
+// The role someone was given for a contest ('guest' = guest judge), not counting being an org admin.
+const givenRoleIn = (u, cid) => {
   if (!u) return null;
-  if (u.role === 'admin') return 'admin';
   const c = S.data.contests[cid];
   if (!c || c.deleted) return null;
   const r = (u.contests || {})[cid];
   if (r) return r;
+  if (u.role === 'admin') return null;
   const er = evRoleOf(u, c.eventId);
   return er === 'admin' ? 'lead' : er;
 };
-const crewRoleIn = (u, cid) => u.role === 'admin' ? ((u.contests || {})[cid] || null) : userRoleIn(u, cid); // org admins aren't "crew"
+// What someone can do in a contest. Guest judges work exactly like judges; only their scores don't count.
+const userRoleIn = (u, cid) => {
+  if (!u) return null;
+  if (u.role === 'admin') return 'admin';
+  const r = givenRoleIn(u, cid);
+  return r === 'guest' ? 'judge' : r;
+};
+const crewRoleIn = (u, cid) => { const r = givenRoleIn(u, cid); return r === 'guest' ? 'judge' : r; }; // org admins aren't "crew"
+const isGuestJudge = (u, cid = curId()) => givenRoleIn(u, cid) === 'guest';
+// Does a score sheet count toward results? Not a guest judge's. Their current role decides; if they've been
+// removed from the contest since, what they were when they last scored (stamped on the sheet) decides.
+const countsScore = s => { const r = givenRoleIn(S.data.users[s.judgeId], s.contestId); return r ? r !== 'guest' : !s.guest; };
+const roleName = r => ({ guest: 'guest judge' }[r] || r);
 const roleIn = cid => userRoleIn(S.account?.user, cid);
 const isEventAdmin = eid => isAdmin() || evRoleOf(S.account?.user, eid) === 'admin';
 const myAdminEvents = () => isAdmin() ? eventsList() : eventsList().filter(e => evRoleOf(S.account?.user, e.id) === 'admin');
@@ -1743,16 +1756,19 @@ function quickNotesPicker(live, locked, set) {
 function computeResults(includeDrafts, round = null) {
   const crits = criteria();
   const final = round === 'final';
-  const jIds = new Set(judges().filter(j => j.active).map(j => j.id));
+  const jIds = new Set(judges().filter(j => j.active && !isGuestJudge(j)).map(j => j.id));
+  let guests = false;
   const pool = heatsOn() && final ? participants().filter(p => p.finalist) : participants();
   const rows = pool.filter(p => (!isOut(p) && !isHeld(p)) || (final && p.finalist && p.status === 'no_show')).map(p => {
-    const scs = Object.values(S.data.scores).filter(s => s.participantId === p.id && !s.deleted && roundOf(s) === (final ? 'final' : null) && (s.submitted || includeDrafts) && scoreTotal(s, crits).filled);
+    const sheets = Object.values(S.data.scores).filter(s => s.participantId === p.id && !s.deleted && roundOf(s) === (final ? 'final' : null) && (s.submitted || includeDrafts) && scoreTotal(s, crits).filled);
+    const scs = sheets.filter(countsScore), gs = sheets.filter(s => !countsScore(s)); // guest judges' sheets are shown, not counted
+    if (gs.length) guests = true;
     scs.forEach(s => jIds.add(s.judgeId));
-    const totals = scs.map(s => scoreTotal(s, crits).total);
-    const avg = totals.length ? totals.reduce((a, b) => a + b, 0) / totals.length : null;
+    const mean = xs => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+    const avg = mean(scs.map(s => scoreTotal(s, crits).total));
     const critAvg = {};
-    crits.forEach(c => { const vs = scs.map(s => s.values?.[c.id]).filter(v => v != null); critAvg[c.id] = vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : null; });
-    return { p, n: scs.length, avg, critAvg, scores: scs };
+    crits.forEach(c => { critAvg[c.id] = mean(scs.map(s => s.values?.[c.id]).filter(v => v != null)); });
+    return { p, n: scs.length, avg, critAvg, scores: scs, guestAvg: mean(gs.map(s => scoreTotal(s, crits).total)), guestN: gs.length };
   });
   const byDiv = {};
   rows.forEach(r => { (byDiv[heatsOn() ? (final ? 'Finals' : 'All heats combined') : (r.p.division || 'No division')] ||= []).push(r); });
@@ -1764,13 +1780,13 @@ function computeResults(includeDrafts, round = null) {
     });
     list.forEach(r => { r.tie = r.rank != null && list.filter(x => x.rank === r.rank).length > 1; });
   }
-  return { crits, byDiv, rows, judgeCount: jIds.size };
+  return { crits, byDiv, rows, judgeCount: jIds.size, guests };
 }
 
 function viewResults() {
   const st = settings();
   const final = heatsOn() && ui.resultsRound === 'final';
-  const { crits, byDiv, rows, judgeCount } = computeResults(ui.includeDrafts, final ? 'final' : null);
+  const { crits, byDiv, rows, judgeCount, guests } = computeResults(ui.includeDrafts, final ? 'final' : null);
   const max = maxTotal(crits);
   const checkedIn = participants().filter(p => p.checkedIn).length;
   const fully = rows.filter(r => r.n >= judgeCount && judgeCount > 0).length;
@@ -1803,7 +1819,7 @@ function viewResults() {
     divOrder.length ? divOrder.map(div => h('div.panel',
       h('h3', div),
       h('div.table-wrap', h('table',
-        h('thead', h('tr', h('th', 'Rank'), h('th', '#'), h('th', W.One), heatsOn() && !final ? h('th', 'Heat') : null, heatsOn() && !final ? h('th', { title: 'Finalist' }, 'Final') : null, h('th.r', 'Judges'), crits.map(c => h('th.r', { title: c.name }, c.name.split(/[ /]/)[0])), h('th.r', 'Average'), h('th.r', '%'))),
+        h('thead', h('tr', h('th', 'Rank'), h('th', '#'), h('th', W.One), heatsOn() && !final ? h('th', 'Heat') : null, heatsOn() && !final ? h('th', { title: 'Finalist' }, 'Final') : null, h('th.r', 'Judges'), crits.map(c => h('th.r', { title: c.name }, c.name.split(/[ /]/)[0])), h('th.r', 'Average'), h('th.r', '%'), guests ? h('th.r.guest-col', { title: 'Average of guest judges\' totals. Not counted in the ranking.' }, 'Guest') : null)),
         h('tbody', byDiv[div].map(r => h('tr', { class: canEdit ? 'click' : '', onclick: canEdit ? () => { location.hash = '#/review/' + r.p.id; } : null },
           h('td', r.rank ? h('span', h('span.rank', { class: r.rank <= 3 ? 'r' + r.rank : '' }, r.rank), r.tie ? h('span.badge.tie', { style: { marginLeft: '.4rem' } }, 'tie') : null) : h('span.muted', '—')),
           h('td.mono', r.p.number),
@@ -1814,9 +1830,10 @@ function viewResults() {
           h('td.r', { style: { color: r.n < judgeCount ? 'var(--warn)' : '' } }, `${r.n}/${judgeCount}`),
           crits.map(c => h('td.r', fmt1(r.critAvg[c.id]))),
           h('td.r', h('b', fmt1(r.avg))),
-          h('td.r.muted', r.avg != null && max ? Math.round(r.avg / max * 100) + '%' : '—')))))))) : h('div.panel.muted', 'No scores yet.'),
+          h('td.r.muted', r.avg != null && max ? Math.round(r.avg / max * 100) + '%' : '—'),
+          guests ? h('td.r.guest-col', r.guestN ? fmt1(r.guestAvg) : '—') : null))))))) : h('div.panel.muted', 'No scores yet.'),
     canEdit ? feedbackPanel() : null,
-    h('p.small.muted', 'Average = mean of each judge\'s weighted total. Ties are flagged, not broken automatically.' + (canEdit ? ' Click a row to see or adjust individual scores.' : '')));
+    h('p.small.muted', 'Average = mean of each judge\'s weighted total. Ties are flagged, not broken automatically.' + (guests ? ' Guest judges\' scores are shown in the Guest column and don\'t count toward the average, ranking or feedback.' : '') + (canEdit ? ' Click a row to see or adjust individual scores.' : '')));
 }
 
 // ============================================================ printing (feedback sheets, paper score cards)
@@ -1938,16 +1955,17 @@ function feedbackFor(p, { comments = settings().feedback?.comments !== false } =
   const order = quickNotes();
   const out = [];
   for (const round of [null, 'final']) {
-    const scs = Object.values(S.data.scores).filter(s => s.participantId === p.id && !s.deleted && s.submitted && roundOf(s) === round && crits.some(k => s.values?.[k.id] != null));
+    const all = Object.values(S.data.scores).filter(s => s.participantId === p.id && !s.deleted && s.submitted && roundOf(s) === round && crits.some(k => s.values?.[k.id] != null));
+    const scs = all.filter(countsScore); // averages: judges only; notes and comments: guest judges' too
     if (!scs.length) continue;
     const avg = xs => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
     const tally = new Map();
-    for (const s of scs) for (const t of s.tags || []) tally.set(t, (tally.get(t) || 0) + 1);
+    for (const s of all) for (const t of s.tags || []) tally.set(t, (tally.get(t) || 0) + 1);
     out.push({
       round: round || 'main', total: avg(scs.map(s => scoreTotal(s, crits).total)), max: maxTotal(crits),
       categories: crits.map(k => ({ name: k.name, avg: avg(scs.map(s => s.values?.[k.id]).filter(v => v != null)), max: k.max })),
       notes: [...tally.entries()].sort((a, b) => b[1] - a[1] || (order.indexOf(a[0]) + 1 || 999) - (order.indexOf(b[0]) + 1 || 999) || a[0].localeCompare(b[0])).map(([t]) => t),
-      comments: comments ? scs.map(s => String(s.comment || '').trim()).filter(Boolean).sort((a, b) => a.localeCompare(b)) : [],
+      comments: comments ? all.map(s => String(s.comment || '').trim()).filter(Boolean).sort((a, b) => a.localeCompare(b)) : [],
     });
   }
   return out;
@@ -2069,10 +2087,10 @@ function exportResults(crits) {
     }
   }
   // Second section: raw score sheets (comments are not sent to view-only accounts)
-  lines.push('', [...(H ? ['Round'] : []), 'Number', who[0], 'Judge', 'Submitted', ...crits.map(c => c.name), 'Total', 'Quick notes', 'Comment'].map(csvCell).join(','));
+  lines.push('', [...(H ? ['Round'] : []), 'Number', who[0], 'Judge', 'Counts', 'Submitted', ...crits.map(c => c.name), 'Total', 'Quick notes', 'Comment'].map(csvCell).join(','));
   for (const s of Object.values(S.data.scores).filter(x => !x.deleted && inCur(x))) {
     const p = S.data.participants[s.participantId]; if (!p || p.deleted) continue;
-    lines.push([...(H ? [s.round === 'final' ? 'Finals' : (p.heat ? 'Heat ' + p.heat : 'Heats')] : []), p.number, p.title || p.name, userName(s.judgeId), s.submitted ? 'yes' : 'no', ...crits.map(c => s.values?.[c.id] ?? ''), scoreTotal(s, crits).total, (s.tags || []).join('; '), s.comment || ''].map(csvCell).join(','));
+    lines.push([...(H ? [s.round === 'final' ? 'Finals' : (p.heat ? 'Heat ' + p.heat : 'Heats')] : []), p.number, p.title || p.name, userName(s.judgeId), countsScore(s) ? 'yes' : 'no (guest judge)', s.submitted ? 'yes' : 'no', ...crits.map(c => s.values?.[c.id] ?? ''), scoreTotal(s, crits).total, (s.tags || []).join('; '), s.comment || ''].map(csvCell).join(','));
   }
   const slug = settings().name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'results';
   download(`${slug}-results-${new Date().toISOString().slice(0, 10)}.csv`, lines.join('\n'));
@@ -2116,7 +2134,8 @@ function reviewDetail(p) {
         h('tbody', rowsJ.map(j => {
           const s = scoreFor(j); const live = s && !s.deleted ? s : null;
           return h('tr',
-            h('td', j.displayName, j.active === false ? h('span.muted.small', ' (inactive)') : null),
+            h('td', j.displayName, j.active === false ? h('span.muted.small', ' (inactive)') : null,
+              (live ? !countsScore(live) : isGuestJudge(S.data.users[j.id])) ? h('span.badge.guest', { style: { marginLeft: '6px' }, title: 'Guest judge: shown here, not counted in results' }, 'guest') : null),
             crits.map(c => h('td.r', live?.values?.[c.id] ?? h('span.muted', '–'))),
             h('td.r', h('b', live ? fmt1(scoreTotal(live, crits).total) : '–')),
             h('td', live ? h('span.badge', { class: live.submitted ? 'submitted' : 'draft' }, live.submitted ? 'submitted' : 'draft') : h('span.muted.small', s?.deleted ? 'cleared' : 'not scored'),
@@ -2504,23 +2523,23 @@ function afterEventPanel(cid, online) {
 
 /** Who can see this contest, and as what. Admins manage everyone; leads manage judges, coordinators and viewers. */
 function accessPanel(cid, online) {
-  const ROLE_NOTE = { lead: 'runs this contest', coordinator: 'check-in & stage', judge: 'scores', viewer: 'read-only results', tech: 'sound & lighting cues', emcee: 'MC intros' };
+  const ROLE_NOTE = { lead: 'runs this contest', coordinator: 'check-in & stage', judge: 'scores', guest: 'scores, but they don\'t count', viewer: 'read-only results', tech: 'sound & lighting cues', emcee: 'MC intros' };
   const full = isEventAdmin(S.data.contests[cid]?.eventId); // org admins and this event's admins can manage leads
-  const grantable = (full ? ['judge', 'coordinator', 'lead', 'viewer', 'tech', 'emcee'] : ['judge', 'coordinator', 'viewer', 'tech', 'emcee'])
+  const grantable = (full ? ['judge', 'guest', 'coordinator', 'lead', 'viewer', 'tech', 'emcee'] : ['judge', 'guest', 'coordinator', 'viewer', 'tech', 'emcee'])
     .filter(r => !(isMakers() && (r === 'tech' || r === 'emcee'))); // no stage in makers contests
   const everyone = Object.values(S.data.users).sort((a, b) => a.displayName.localeCompare(b.displayName));
   const members = everyone.filter(u => u.role !== 'admin' && (u.contests || {})[cid]);
   // People who work here through a role for the whole event (changed on the Admin page, under the event's crew).
   const viaEvent = everyone.filter(u => u.role !== 'admin' && !(u.contests || {})[cid] && crewRoleIn(u, cid));
   const admins = everyone.filter(u => u.role === 'admin' && u.active);
-  const cap = r => r[0].toUpperCase() + r.slice(1);
+  const cap = r => { const n = roleName(r); return n[0].toUpperCase() + n.slice(1); };
   const roleSelect = (value, onchange, roles = grantable) => h('select.role-select', { disabled: !online, onchange },
     roles.map(r => h('option', { value: r, selected: value === r }, `${cap(r)} — ${ROLE_NOTE[r]}`)));
   const post = (path, body) => api(`/api/contests/${encodeURIComponent(cid)}/${path}`, body, { token: S.account.token });
   const done = msg => { toast(msg, 'ok'); sync(); };
   const fail = e => { toast(e.status ? e.message : 'You need to be online to change access', 'bad'); render(); };
   const setRole = (u, r) => post('members', { userId: u.id, role: r || null })
-    .then(() => done(r ? `${u.displayName}: ${r}` : `${u.displayName} removed from ${settings().name}`), fail);
+    .then(() => done(r ? `${u.displayName}: ${roleName(r)}` : `${u.displayName} removed from ${settings().name}`), fail);
 
   // ---- add row: existing account, or a brand-new one
   const NEW = '__new__';
@@ -3353,9 +3372,9 @@ function accountsPanel(online) {
   const access = u => u.role === 'admin' ? [h('span.badge.checked_in', 'admin · all contests')]
     : [...Object.entries(u.events || {}).filter(([eid]) => S.data.events?.[eid] && !S.data.events[eid].deleted)
         .map(([eid, e]) => { const ended = e.until && serverNow() > e.until; return h('span.badge', { class: ended ? 'no_show' : 'checked_in', style: { marginRight: '4px' }, title: ended ? 'This event role has ended' : '' },
-          `${S.data.events[eid].name || 'Unnamed event'}: ${e.role === 'admin' ? 'event admin' : e.role}${e.until ? (ended ? ' (ended)' : ` until ${fmtDay(e.until)}`) : ''}`); }),
+          `${S.data.events[eid].name || 'Unnamed event'}: ${e.role === 'admin' ? 'event admin' : roleName(e.role)}${e.until ? (ended ? ' (ended)' : ` until ${fmtDay(e.until)}`) : ''}`); }),
       ...Object.entries(u.contests || {}).filter(([cid]) => S.data.contests[cid] && !S.data.contests[cid].deleted)
-        .map(([cid, r]) => h('span.badge', { style: { marginRight: '4px' } }, `${S.data.contests[cid].name}: ${r}`))];
+        .map(([cid, r]) => h('span.badge', { style: { marginRight: '4px' } }, `${S.data.contests[cid].name}: ${roleName(r)}`))];
   const d = ui.newUser;
   const keep = k => e => { d[k] = e.target.value; };
   const nu = {
@@ -3365,7 +3384,7 @@ function accountsPanel(online) {
     email: h('input', { type: 'email', placeholder: 'Email (optional, for password resets)', autocomplete: 'off', value: d.email || '', oninput: keep('email') }),
     kind: h('select', { onchange: keep('kind') }, h('option', { value: 'member', selected: d.kind !== 'admin' }, 'Member — access per contest'), h('option', { value: 'admin', selected: d.kind === 'admin' }, 'Admin — sees and manages everything')),
     cid: h('select', { onchange: keep('cid') }, h('option', { value: '' }, 'Add to contest… (optional)'), contests.filter(c => !c.archived).map(c => h('option', { value: c.id, selected: d.cid === c.id }, c.name))),
-    crole: h('select', { onchange: keep('crole') }, ['judge', 'coordinator', 'lead', 'viewer', 'tech', 'emcee'].map(r => h('option', { value: r, selected: (d.crole || 'judge') === r }, 'as ' + r))),
+    crole: h('select', { onchange: keep('crole') }, ['judge', 'guest', 'coordinator', 'lead', 'viewer', 'tech', 'emcee'].map(r => h('option', { value: r, selected: (d.crole || 'judge') === r }, 'as ' + roleName(r)))),
   };
   return h('div.stack',
     h('div.table-wrap', h('table.edit-table',
@@ -3392,7 +3411,7 @@ function accountsPanel(online) {
 }
 
 // Event roles: a <select> and an optional end date ("until"), stored as the end of that day on this device's clock.
-const EVENT_ROLE_LABELS = { admin: 'Event admin: runs the whole event', lead: 'Lead on every contest', coordinator: 'Coordinator (check-in & stage)', judge: 'Judge', viewer: 'Viewer (read-only results)', tech: 'Tech booth', emcee: 'Emcee' };
+const EVENT_ROLE_LABELS = { admin: 'Event admin: runs the whole event', lead: 'Lead on every contest', coordinator: 'Coordinator (check-in & stage)', judge: 'Judge', guest: 'Guest judge (scores don\'t count)', viewer: 'Viewer (read-only results)', tech: 'Tech booth', emcee: 'Emcee' };
 const fmtDay = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 const dayInput = t => { if (!t) return ''; const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const endOfDay = v => v ? new Date(v + 'T23:59:59').getTime() : null;
@@ -3410,7 +3429,7 @@ function editAccess(u, contests, call) {
     h('label.until', h('span.small.muted', 'until'), evUntil[e.id] = h('input', { type: 'date', value: dayInput(cur?.until), title: 'Optional: the role stops working after this day' }))); });
   const sel = {};
   const rows = contests.map(c => h('label.field', h('span', c.name + (c.archived ? ' (archived)' : '')),
-    sel[c.id] = h('select', h('option', { value: '' }, 'No access'), ['lead', 'coordinator', 'judge', 'viewer', ...(c.type === 'makers' ? [] : ['tech', 'emcee'])].map(r => h('option', { value: r, selected: (u.contests || {})[c.id] === r }, r)))));
+    sel[c.id] = h('select', h('option', { value: '' }, 'No access'), ['lead', 'coordinator', 'judge', 'guest', 'viewer', ...(c.type === 'makers' ? [] : ['tech', 'emcee'])].map(r => h('option', { value: r, selected: (u.contests || {})[c.id] === r }, roleName(r))))));
   const close = openModal(`Access · ${u.displayName}`, h('div.stack',
     h('label.field', h('span', 'Email'), email),
     h('label.check', admin, 'Admin — sees and manages every contest and all accounts'),
@@ -3491,7 +3510,7 @@ function importBox() {
 // ============================================================ app updates
 // The app is saved on the device so it works offline. When a new version is published, the service worker
 // downloads it in the background; once it's ready we offer a reload (never forced: someone may be mid-score).
-const APP_VERSION = 'spotlight-v46'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'spotlight-v47'; // keep in step with VERSION in sw.js
 function showUpdateBar() {
   if (document.getElementById('update-bar')) return;
   const bar = h('div#update-bar.update-bar', { role: 'status' },

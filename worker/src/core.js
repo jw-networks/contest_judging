@@ -13,7 +13,8 @@ import { message, validEmail } from './mail.js';
  */
 
 export const GLOBAL_ROLES = ['admin', 'member'];
-export const CONTEST_ROLES = ['lead', 'coordinator', 'judge', 'viewer', 'tech', 'emcee'];
+// 'guest' = guest judge: scores exactly like a judge, but their scores don't count toward results or feedback averages.
+export const CONTEST_ROLES = ['lead', 'coordinator', 'judge', 'guest', 'viewer', 'tech', 'emcee'];
 // Event roles cover every contest in an event (user.events[eventId] = { role, until }). 'admin' = event admin:
 // a lead on all of the event's contests, who can also add contests to it and manage its crew.
 export const EVENT_ROLES = ['admin', ...CONTEST_ROLES];
@@ -694,20 +695,21 @@ export class Contest {
     const order = c?.quickNotes || [];
     const rounds = [];
     for (const round of [null, 'final']) {
-      const scs = Object.values(this.db.data.scores).filter(s => s.participantId === p.id && !s.deleted && s.submitted && (s.round === 'final' ? 'final' : null) === round
+      const all = Object.values(this.db.data.scores).filter(s => s.participantId === p.id && !s.deleted && s.submitted && (s.round === 'final' ? 'final' : null) === round
         && crits.some(k => s.values?.[k.id] != null));
+      const scs = all.filter(s => this.countsScore(s)); // averages: judges only (guest judges don't count)
       if (!scs.length) continue;
       const total = s => crits.reduce((t, k) => t + (s.values?.[k.id] ?? 0) * (k.weight ?? 1), 0);
       const avg = xs => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
       const tally = new Map();
-      for (const s of scs) for (const t of s.tags || []) tally.set(t, (tally.get(t) || 0) + 1);
+      for (const s of all) for (const t of s.tags || []) tally.set(t, (tally.get(t) || 0) + 1); // notes: guest judges' too
       rounds.push({
         round: round || 'main',
         total: avg(scs.map(total)), max: crits.reduce((t, k) => t + k.max * (k.weight ?? 1), 0),
         categories: crits.map(k => ({ name: k.name, avg: avg(scs.map(s => s.values?.[k.id]).filter(v => v != null)), max: k.max })),
         notes: [...tally.entries()].sort((a, b) => b[1] - a[1] || (order.indexOf(a[0]) + 1 || 999) - (order.indexOf(b[0]) + 1 || 999) || a[0].localeCompare(b[0])).map(([t]) => t),
         // Alphabetical, so the order says nothing about who wrote what.
-        comments: comments ? scs.map(s => String(s.comment || '').trim()).filter(Boolean).sort((a, b) => a.localeCompare(b)) : [],
+        comments: comments ? all.map(s => String(s.comment || '').trim()).filter(Boolean).sort((a, b) => a.localeCompare(b)) : [],
       });
     }
     return rounds;
@@ -786,18 +788,30 @@ ${r.comments.length ? `<p style="margin:0 0 6px;font-size:13px;font-weight:700;l
   /** Org admins, and admins of this event. */
   eventAdmin(user, eid) { return user?.role === 'admin' || (!!eid && this.eventRole(user, eid) === 'admin'); }
   /** Someone's role in a contest: a role for that contest wins; otherwise their role for its event (event admin → lead). */
+  /** What permissions someone has in a contest. Guest judges work exactly like judges here. */
   roleIn(user, cid) {
     if (!user) return null;
     if (user.role === 'admin') return 'admin';
+    const r = this.crewRole(user, cid);
+    return r === 'guest' ? 'judge' : r;
+  }
+  /** The role someone was given for a contest (guest judges stay 'guest'), not counting being an org admin. */
+  crewRole(u, cid) {
+    if (!u) return null;
     const c = this.contest(cid);
     if (!c) return null;
-    const r = (user.contests || {})[cid];
+    const r = (u.contests || {})[cid];
     if (CONTEST_ROLES.includes(r)) return r;
-    const er = this.eventRole(user, c.eventId);
+    if (u.role === 'admin') return null;
+    const er = this.eventRole(u, c.eventId);
     return er === 'admin' ? 'lead' : er;
   }
-  /** Like roleIn, but not counting being an org admin (who works on a contest, for crew lists). */
-  crewRole(u, cid) { return u.role === 'admin' ? ((u.contests || {})[cid] || null) : this.roleIn(u, cid); }
+  /** Does this score sheet count? Guest judges' sheets don't. Their current role decides; if they've since been
+   *  removed from the contest, what they were when they last scored (stamped on the sheet) decides. */
+  countsScore(s) {
+    const r = this.crewRole(this.db.users[s.judgeId], s.contestId);
+    return r ? r !== 'guest' : !s.guest;
+  }
   manages(user, cid) { const r = this.roleIn(user, cid); return r === 'admin' || r === 'lead'; }
   ledContests(user) {
     if (user.role === 'admin') return null; // all
@@ -1013,7 +1027,7 @@ ${r.comments.length ? `<p style="margin:0 0 6px;font-size:13px;font-weight:700;l
       if (existing && existing.rev > (Number(ch.baseRev) || 0) && existing.updatedBy !== user.id) {
         return { ok: false, reason: 'changed by ' + (db.users[existing.updatedBy]?.displayName || 'another user'), current: this.project(user, coll, existing) };
       }
-      Object.assign(patch, { participantId, judgeId, contestId: cid });
+      Object.assign(patch, { participantId, judgeId, contestId: cid, guest: this.crewRole(db.users[judgeId], cid) === 'guest' });
       if (round) patch.round = round;
       if (existing && existing.values && patch.values) patch.values = { ...existing.values, ...patch.values };
     } else {
@@ -1575,7 +1589,7 @@ ${r.comments.length ? `<p style="margin:0 0 6px;font-size:13px;font-weight:700;l
       if (!this.contest(cid)) throw new HttpError(404, 'No such contest');
       if (!this.manages(actor, cid)) throw new HttpError(403, 'Only admins and this contest\'s leads can manage its people');
       const isAdminActor = this.eventAdmin(actor, this.db.data.contests[cid].eventId); // org admins and this event's admins
-      const grantable = isAdminActor ? CONTEST_ROLES : ['judge', 'coordinator', 'viewer', 'tech', 'emcee'];
+      const grantable = isAdminActor ? CONTEST_ROLES : ['judge', 'guest', 'coordinator', 'viewer', 'tech', 'emcee'];
       const cname = this.db.data.contests[cid].name;
 
       if (cm[2] === 'candidates' && req.method === 'GET') {
@@ -1629,7 +1643,7 @@ ${r.comments.length ? `<p style="margin:0 0 6px;font-size:13px;font-weight:700;l
       if (!this.eventAdmin(actor, eid)) throw new HttpError(403, 'Only admins and this event\'s admins can manage its crew');
       const orgAdmin = actor.role === 'admin';
       const grantable = orgAdmin ? EVENT_ROLES : CONTEST_ROLES; // only org admins make event admins
-      const label = (r, until) => `${r === 'admin' ? 'event admin' : r}${until ? ' until ' + new Date(until).toISOString().slice(0, 10) : ''}`;
+      const label = (r, until) => `${r === 'admin' ? 'event admin' : r === 'guest' ? 'guest judge' : r}${until ? ' until ' + new Date(until).toISOString().slice(0, 10) : ''}`;
       if (em[2] === 'candidates' && req.method === 'GET') {
         const list = Object.values(db.users).filter(u => u.active && u.role !== 'admin' && !(u.events || {})[eid])
           .map(u => ({ id: u.id, displayName: u.displayName, username: u.username })).sort((a, b) => a.displayName.localeCompare(b.displayName));

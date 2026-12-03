@@ -282,6 +282,8 @@ select { -webkit-appearance: none; appearance: none; padding-right: 32px;
 .badge.draft { background: rgba(240, 160, 32, .16); color: #ffcf7a; }
 .badge.next { background: rgba(240, 160, 32, .16); color: #ffcf7a; }
 .badge.submitted { background: rgba(23, 112, 109, .45); color: #bff0ec; }
+.badge.guest { background: rgba(160, 120, 240, .18); color: #d8c8ff; }
+.guest-col { color: #c8b8f0; }
 .badge.tie { background: rgba(240, 160, 32, .2); color: #ffcf7a; }
 
 /* ---------------------------------------------------------- lists & tables */

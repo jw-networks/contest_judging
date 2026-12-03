@@ -91,6 +91,7 @@ Everyone signs in with one account. An **admin** sees and manages every contest 
 | **Lead** | Runs that contest: its settings, criteria, contestants, check-in, stage, results, lock scoring, score fixes, audit log. Adds and removes judges, coordinators and viewers, and can create accounts for them. Only admins add or change leads |
 | **Coordinator** | Check-in, adding walk-ins, stage control and the monitor |
 | **Judge** | Scores checked-in contestants. Sees only their own scores |
+| **Guest judge** | Exactly like a judge, but their scores don't count: results show them in a separate Guest column, and they're left out of averages, rankings and contestant feedback averages (their quick notes and comments still go into feedback). Guest judges aren't told their scores don't count. Switching someone between judge and guest judge recounts their scores either way |
 | **Viewer** | Read-only: the contest's contestants and results. No private notes, judge comments or score breakdowns |
 | **Tech** | Cosplay only: a live tech-booth screen for whoever is on stage now and next, with music and lighting cues, the timer, and the running order |
 | **Emcee** | Cosplay only: a live MC screen for whoever is on stage now and next, with name pronunciation, intro text, and the running order |
@@ -189,7 +190,7 @@ Each contest can have its own sign-up form. Contest leads and admins turn it on 
 ## Events: picker, event roles and event admins
 
 - **Event picker:** anyone who works on more than one event gets an event picker beside the contest picker: one event's contests, or **All events**. Remembered per account on each device. On the Admin page, picking an event shows that event's contests and crew.
-- **Event roles:** an account can have a role for a whole event (`user.events[eventId] = { role, until }`): lead, coordinator, judge, viewer, tech, emcee, or **event admin**. It covers every contest in the event, including ones added later. A role for a single contest overrides it there.
+- **Event roles:** an account can have a role for a whole event (`user.events[eventId] = { role, until }`): lead, coordinator, judge, guest judge, viewer, tech, emcee, or **event admin**. It covers every contest in the event, including ones added later. A role for a single contest overrides it there.
 - **End dates:** an event role can end on a day (`until`); after it, the role simply stops counting.
 - **Event admins** are leads on every contest in their event, and can add and archive its contests, rename the event, and manage its crew (`/api/events/<id>/members|candidates|accounts`). They don't see other events or org-wide accounts, backups, transfers or the local server. Only org admins create events, delete contests, and make event admins.
 - **Admin → Crew:** each event's crew, with roles and end dates. The account editor also has event roles. Transfer files write event roles out as contest roles, so a local server needs nothing new.
