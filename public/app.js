@@ -1416,7 +1416,7 @@ function viewShow(kind) {
         h('span.kicker', 'Up next'),
         nxt ? h('div', h('h3.show-next-name', partLabel(nxt)), h('div.small.muted', partSub(nxt))) : h('p.muted', '—'),
         details(nxt, false))),
-    h('div.panel', h('h3', 'Running order'),
+    h('div.panel', h('div.row.between', h('h3', 'Running order'), !isTech ? h('button.btn.sm.ghost', { onclick: cueCardsModal, title: 'Print a card per contestant with how to say their name and their intro' }, 'Print cue cards') : null),
       upcoming.length ? h('div.list', upcoming.map(p => h('div.item', { class: p.id === s.nextParticipantId ? 'sel' : '', title: 'Show them as on stage on this device', onclick: () => moveTo(p.id) },
         h('div.num', p.number || '–'),
         h('div.who', h('div.n', p.name), h('div.c', isTech ? [p.music, p.lighting].filter(Boolean).join(' · ') || 'No cues entered' : (p.pronunciation ? 'Say: ' + p.pronunciation : p.character || ''))),
@@ -1916,6 +1916,56 @@ function paperCard(p, j, crits, roundName, notes) {
       h('tr.pc-total', h('td', h('b', 'Total'), crits.some(c => (c.weight ?? 1) !== 1) ? h('div.pc-desc', 'Weighted: each score × its weight') : null), h('td.pc-score', h('span.pc-box.wide'), ` / ${max}`)))),
     notes && quickNotes().length ? h('div.pc-notes', h('div.pc-h', 'Quick notes (tick any)'), h('div.pc-note-grid', quickNotes().map(t => h('span.pc-note', h('span.pc-tick'), t)))) : null,
     h('div.pc-h', 'Comments'), h('div.pc-lines', h('div'), h('div')));
+}
+// ============================================================ emcee cue cards (print only: reads entries, changes nothing)
+function cueCardsModal() {
+  const o = ui.cue ||= { who: 'all', checkedOnly: false, perPage: 2, start: '' };
+  const rounds = heatsOn() ? roundOptions() : [];
+  const pool = () => {
+    const key = p => p.order ?? (parseFloat(p.number) || 1e9);
+    let list = participants().filter(p => !isOut(p) && !isHeld(p) && (!o.checkedOnly || p.checkedIn || ['on_stage', 'done'].includes(p.status)))
+      .sort((a, b) => key(a) - key(b) || byNum(a, b));
+    if (o.who === 'final') list = list.filter(p => p.finalist).sort((a, b) => (a.finalOrder ?? 1e9) - (b.finalOrder ?? 1e9) || byNum(a, b));
+    else if (o.who !== 'all') list = list.filter(p => inHeat(p, o.who === 'none' ? 'none' : Number(o.who)));
+    return list;
+  };
+  const summary = h('p.small.muted');
+  const redraw = () => {
+    const l = pool(), say = l.filter(p => p.pronunciation).length, intro = l.filter(p => p.intro).length;
+    summary.textContent = l.length ? `${l.length} ${l.length === 1 ? 'card' : 'cards'}, ${Math.ceil(l.length / o.perPage)} ${Math.ceil(l.length / o.perPage) === 1 ? 'page' : 'pages'}. ${say} with a pronunciation, ${intro} with an intro. Cards without one get lines to write on.` : 'Nobody to print for this choice.';
+  };
+  const sel = (key, opts) => h('select', { onchange: e => { o[key] = e.target.value; redraw(); } }, opts.map(([v, l]) => h('option', { value: v, selected: String(o[key]) === String(v) }, l)));
+  const close = openModal('Print cue cards', h('div.stack',
+    h('p.small.muted', 'One card per contestant for the emcee, in running order: number, name, how to say it, and their intro. Printing doesn\'t change anything in the contest.'),
+    h('div.form-grid',
+      rounds.length ? h('label.field', h('span', 'Who'), sel('who', [['all', 'Everyone'], ...rounds.map(r => [String(r), heatLabel(r)])])) : null,
+      h('label.field', h('span', 'Cards per page'), h('select', { onchange: e => { o.perPage = Number(e.target.value); redraw(); } },
+        [[2, '2 per page (big print)'], [4, '4 per page (index-card size)']].map(([v, l]) => h('option', { value: v, selected: o.perPage === v }, l))))),
+    h('label.check', h('input', { type: 'checkbox', checked: o.checkedOnly, onchange: e => { o.checkedOnly = e.target.checked; redraw(); } }), 'Only people who have checked in'),
+    summary),
+  [h('button.btn.ghost', { onclick: () => close() }, 'Cancel'),
+   h('button.btn.primary', { onclick: () => {
+     const list = pool();
+     if (!list.length) return toast('Nobody to print for this choice', 'bad');
+     close();
+     const round = o.who === 'all' ? '' : o.who === 'final' ? 'Finals' : heatLabel(o.who === 'none' ? 'none' : Number(o.who));
+     const cards = list.map((p, i) => cueCard(p, i + 1, list.length, round));
+     const pages = [];
+     for (let i = 0; i < cards.length; i += o.perPage) pages.push(h('section.sheet.cue-page', { class: o.perPage === 4 ? 'four' : 'two' }, cards.slice(i, i + o.perPage)));
+     printPages(pages);
+   } }, 'Print')]);
+  redraw();
+}
+function cueCard(p, n, of, round) {
+  const st = settings();
+  return h('div.cue-card',
+    h('div.cue-head', h('span.cue-kicker', [eventName(), st.name, round].filter(Boolean).join(' · ')), h('span.cue-count', `${n} of ${of}`)),
+    h('div.cue-who', h('span.cue-num', '#' + (p.number || '?')), h('span.cue-name', p.name || '')),
+    p.character || p.series || p.division ? h('div.cue-sub', [p.character, p.series ? `(${p.series})` : '', p.division ? ' · ' + p.division : ''].filter(Boolean).join(' ')) : null,
+    h('div.cue-h', 'Say it'),
+    p.pronunciation ? h('div.cue-say', p.pronunciation) : h('div.cue-lines.one', h('div')),
+    h('div.cue-h', 'Intro'),
+    p.intro ? h('div.cue-intro', { class: p.intro.length > 420 ? 'long' : '' }, p.intro) : h('div.cue-lines', h('div'), h('div'), h('div')));
 }
 // Does a card fit in half a page? Measured off-screen at paper size (lots of criteria or quick notes may not).
 function cardsFitTwo(card) {
@@ -3542,7 +3592,7 @@ function importBox() {
 // ============================================================ app updates
 // The app is saved on the device so it works offline. When a new version is published, the service worker
 // downloads it in the background; once it's ready we offer a reload (never forced: someone may be mid-score).
-const APP_VERSION = 'spotlight-v48'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'spotlight-v49'; // keep in step with VERSION in sw.js
 function showUpdateBar() {
   if (document.getElementById('update-bar')) return;
   const bar = h('div#update-bar.update-bar', { role: 'status' },

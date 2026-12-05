@@ -654,6 +654,31 @@ pre.handover { margin: 0; padding: 12px; white-space: pre-wrap; font: 600 14px/1
 .fb-public .fb-note { color: var(--cyan); }
 .fb-public .fb-round-name { color: var(--text); border-color: var(--line-2); }
 
+/* emcee cue cards */
+.cue-page { display: grid; gap: 5mm; }
+.cue-page.two { grid-template-rows: repeat(2, 122mm); }
+.cue-page.four { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(2, 122mm); gap: 4mm; }
+.cue-card { border: 1.5px solid #222; padding: 5mm 7mm; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; break-inside: avoid; color: #111; }
+.cue-head { display: flex; justify-content: space-between; gap: 6mm; border-bottom: 2px solid #18b4c9; padding-bottom: 1.5mm; margin-bottom: 3mm; font-size: 9pt; font-weight: 700; letter-spacing: .06em; color: #0f8a9b; }
+.cue-count { color: #555; white-space: nowrap; }
+.cue-who { display: flex; align-items: baseline; gap: 4mm; }
+.cue-num { font-size: 26pt; font-weight: 900; color: #0f8a9b; line-height: 1; }
+.cue-name { font-size: 22pt; font-weight: 800; line-height: 1.1; }
+.cue-sub { font-size: 12pt; color: #444; margin-top: 1mm; }
+.cue-h { font-size: 9pt; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #0f8a9b; margin: 4mm 0 1mm; }
+.cue-say { font-size: 20pt; font-weight: 700; line-height: 1.2; }
+.cue-intro { font-size: 14pt; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cue-lines div { border-bottom: 1px solid #999; height: 9mm; }
+.cue-intro.long { font-size: 12pt; line-height: 1.35; }
+.cue-page.four .cue-card { padding: 4mm 5mm; }
+.cue-page.four .cue-num { font-size: 18pt; }
+.cue-page.four .cue-name { font-size: 15pt; }
+.cue-page.four .cue-sub { font-size: 10pt; }
+.cue-page.four .cue-say { font-size: 14pt; }
+.cue-page.four .cue-intro { font-size: 10.5pt; line-height: 1.35; }
+.cue-page.four .cue-intro.long { font-size: 9pt; }
+.cue-page.four .cue-lines div { height: 7mm; }
+
 /* paper score cards */
 .pc-page { display: flex; flex-direction: column; gap: 5mm; }
 .pc-card { border: 1.5px solid #222; padding: 4mm 6mm; height: 127mm; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; break-inside: avoid; }
