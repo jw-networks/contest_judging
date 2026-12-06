@@ -775,3 +775,9 @@ html.lite .stage-light, html.lite .live i { animation: none; }
 /* "A new version is ready" bar: sits above the bottom tabs, survives re-renders */
 .update-bar { position: fixed; left: 12px; right: 12px; margin: 0 auto; max-width: 560px; bottom: 84px; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); z-index: 60; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: center; padding: 10px 14px; background: var(--teal-deep); border: 1px solid var(--cyan); box-shadow: 0 6px 24px rgba(0,0,0,.5); color: var(--text); font-size: 15px; }
 @media print { .update-bar { display: none; } }
+
+/* Setup → Contestant logins → Who has signed in */
+.login-tracker summary { cursor: pointer; font-weight: 700; color: var(--cyan); padding: 4px 0; }
+.login-tbl td, .login-tbl th { font-size: 14px; vertical-align: top; }
+.login-tbl .c { text-align: center; }
+.ok-tick { color: #5fe0a0; font-weight: 800; }

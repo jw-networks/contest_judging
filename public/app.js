@@ -2452,7 +2452,34 @@ function contestantLoginsPanel(online) {
       } }, `Email logins to ${toResend.length} who haven't signed in`) : null,
       S.emailOn && missingEmail.length ? h('button.btn', { disabled: !online, onclick: () => { if (confirm(`Email logins to ${missingEmail.length} ${missingEmail.length === 1 ? 'contestant' : 'contestants'} who have an email address?`)) makeLogins({ email: true }, 'Logins emailed'); } }, `Email logins (${missingEmail.length} with an email)`) : null,
       h('button.btn', { disabled: !online || !missing.length, onclick: () => makeLogins({}, 'New contestant logins') }, missing.length ? `Make logins for the rest (${missing.length})` : 'Everyone has a login')),
-    !online ? h('p.small.muted', 'You need to be online to make logins.') : null);
+    !online ? h('p.small.muted', 'You need to be online to make logins.') : null,
+    ps.length ? loginTracker(ps) : null);
+}
+// Who has been emailed and who has signed in, per contestant. Read-only.
+function loginTracker(ps) {
+  const f = ui.loginFilter || 'all';
+  const when = t => t ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  const groups = { all: ['Everyone', () => true], in: ['Signed in', p => p.ctSignedInAt], out: ['Not signed in', p => !p.ctSignedInAt],
+    nosay: ['Missing pronunciation', p => !p.pronunciation], nointro: ['Missing intro', p => !p.intro] };
+  const list = ps.filter(groups[f][1]).sort(byNum);
+  const tick = (v, label) => v ? h('span.ok-tick', { title: label }, '✓') : h('span.muted', '–');
+  const csv = () => download(`contestant-sign-ins-${slug(settings().name)}.csv`, [
+    ['Number', 'Name', 'Character', 'Email', 'Contestant ID', 'Login emailed', 'First signed in', 'Pronunciation', 'Intro'],
+    ...ps.slice().sort(byNum).map(p => [p.number, p.name, p.character || '', p.email || '', p.loginId || '', when(p.loginEmailedAt), when(p.ctSignedInAt), p.pronunciation || '', p.intro || ''])].map(r => r.map(csvCell).join(',')).join('\n') + '\n', 'text/csv');
+  return h('details.login-tracker', { open: !!ui.loginTrackerOpen, ontoggle: e => { ui.loginTrackerOpen = e.target.open; } },
+    h('summary', 'Who has signed in'),
+    h('div.row.wrap', { style: { margin: '8px 0' } },
+      Object.entries(groups).map(([k, [label, fn]]) => h('button.btn.sm', { class: k === f ? 'primary' : 'ghost', onclick: () => { ui.loginFilter = k; render(); } }, `${label} (${ps.filter(fn).length})`)),
+      h('button.btn.sm.ghost', { onclick: csv }, 'Download CSV')),
+    list.length ? h('div.table-wrap', h('table.data.login-tbl', h('thead', h('tr', h('th', '#'), h('th', 'Name'), h('th', 'Email'), h('th', 'Login emailed'), h('th', 'Signed in'), h('th.c', 'Say it'), h('th.c', 'Intro'))),
+      h('tbody', list.map(p => h('tr',
+        h('td', p.number || '–'), h('td', p.name, p.character ? h('div.muted.small', p.character) : null),
+        h('td.small', p.email || h('span.muted', 'none')),
+        h('td.small', p.loginEmailedAt ? when(p.loginEmailedAt) : h('span.muted', p.loginId ? 'not emailed' : 'no login yet')),
+        h('td.small', p.ctSignedInAt ? h('b', when(p.ctSignedInAt)) : h('span.muted', 'not yet')),
+        h('td.c', tick(p.pronunciation, p.pronunciation)), h('td.c', tick(p.intro, 'Has an intro')))))))
+      : h('p.small.muted', 'Nobody in this group.'),
+    h('p.small.muted', '"Login emailed" means Spotlight handed the email to the mail service. It can\'t tell whether it reached their inbox or was opened; check spam with anyone who says they didn\'t get it, or reset their password from their entry and give it to them directly.'));
 }
 
 // ---------- Setup → Sign-ups (contest leads and admins)
@@ -3592,7 +3619,7 @@ function importBox() {
 // ============================================================ app updates
 // The app is saved on the device so it works offline. When a new version is published, the service worker
 // downloads it in the background; once it's ready we offer a reload (never forced: someone may be mid-score).
-const APP_VERSION = 'spotlight-v49'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'spotlight-v50'; // keep in step with VERSION in sw.js
 function showUpdateBar() {
   if (document.getElementById('update-bar')) return;
   const bar = h('div#update-bar.update-bar', { role: 'status' },

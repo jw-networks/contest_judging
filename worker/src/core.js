@@ -219,6 +219,12 @@ export class Contest {
       if (!c.signup) { c.signup = defaultSignup(c.type); ch = true; } // sign-ups start switched off
       if (ch) { c.rev = this.bump(); this.dirty.add('c:contests'); b = true; }
     }
+    // Contestants who signed in before first sign-ins were recorded: note it (from their oldest session), so organizers see it.
+    for (const p of Object.values(this.db.data.participants || {})) {
+      if (p.ctSignedInAt || !p.ctSessions?.length) continue;
+      p.ctSignedInAt = Math.min(...p.ctSessions.map(t => t.exp)) - 60 * 86400_000;
+      p.rev = this.bump(); this.dirty.add('c:participants'); b = true;
+    }
     if (b) this.flags.rev = true;
     return a || b;
   }
