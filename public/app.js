@@ -2211,10 +2211,24 @@ function editScore(p, j, s, round = null) {
   const inputs = {};
   const reason = h('textarea', { rows: 2, placeholder: 'Why is this being changed? (required — kept in the audit log)' });
   const submitted = h('input', { type: 'checkbox', checked: s ? !!s.submitted : true });
+  // The judge's quick notes and comment, editable too (e.g. tidying feedback before it's released).
+  const live = s && !s.deleted ? s : null;
+  const oldTags = live?.tags || [], oldComment = live?.comment || '';
+  const tags = new Set(oldTags);
+  const noteList = [...quickNotes(), ...oldTags.filter(t => !quickNotes().includes(t))];
+  const chips = h('div.chips');
+  const drawChips = () => chips.replaceChildren(...noteList.map(t => h('button.chip.qn', {
+    type: 'button', class: tags.has(t) ? 'on' : '', 'aria-pressed': tags.has(t) ? 'true' : 'false',
+    onclick: () => { tags.has(t) ? tags.delete(t) : tags.add(t); drawChips(); } }, tags.has(t) ? '✓ ' : '', t)));
+  drawChips();
+  const comment = h('textarea', { rows: 3, maxlength: 2000, value: oldComment, placeholder: 'No comment' });
+  comment.value = oldComment;
   const close = openModal(`${j.displayName} → ${partLabel(p)}`, h('div.stack',
     h('div.form-grid', crits.map(c => h('label.field', h('span', `${c.name} (0–${c.max})`),
       inputs[c.id] = h('input', { type: 'number', min: 0, max: c.max, step: 0.5, value: s && !s.deleted ? (s.values?.[c.id] ?? '') : '' })))),
     h('label.check', submitted, 'Counts as submitted'),
+    noteList.length ? h('div.quicknotes', h('div.head', h('b', 'Quick notes')), chips) : null,
+    h('label.field', h('span', 'Comment'), comment),
     reason),
   [
     s && !s.deleted ? h('button.btn.danger', {
@@ -2230,7 +2244,11 @@ function editScore(p, j, s, round = null) {
         if (!reason.value.trim()) { toast('Enter a reason for the change', 'bad'); reason.focus(); return; }
         const values = {};
         for (const c of crits) { const v = inputs[c.id].value; values[c.id] = v === '' ? null : Math.max(0, Math.min(c.max, Number(v))); }
-        mutate('scores', sid, { values, submitted: submitted.checked, deleted: false, reason: reason.value.trim(), ...(round === 'final' ? { round: 'final', participantId: p.id, judgeId: j.id } : {}) });
+        // Notes and comment are sent only if they were changed here, so nothing else on the sheet is touched.
+        const newTags = noteList.filter(t => tags.has(t)), extra = {};
+        if (newTags.join('\n') !== oldTags.join('\n') && !(newTags.length === oldTags.length && newTags.every(t => oldTags.includes(t)))) extra.tags = newTags;
+        if (comment.value.trim() !== oldComment.trim()) extra.comment = comment.value.trim();
+        mutate('scores', sid, { values, submitted: submitted.checked, deleted: false, ...extra, reason: reason.value.trim(), ...(round === 'final' ? { round: 'final', participantId: p.id, judgeId: j.id } : {}) });
         toast('Score updated', 'ok'); close();
       },
     }, 'Save change'),
@@ -2246,7 +2264,9 @@ function describeAudit(a) {
   const kv2 = o => Object.entries(o || {}).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join('/') : v}`).join(', ');
   switch (a.action) {
     case 'score.edit': return h('span', h('b', a.username), ` changed ${userName(a.judgeId)}'s score for ${pl}`, a.reason ? h('span', ' — “', h('i', a.reason), '”') : '',
-      h('div.muted', 'before: ', vals(a.before?.values) || 'none', ' → after: ', vals(a.after?.values), a.after?.submitted === false ? ' (not submitted)' : ''));
+      h('div.muted', 'before: ', vals(a.before?.values) || 'none', ' → after: ', vals(a.after?.values), a.after?.submitted === false ? ' (not submitted)' : ''),
+      a.before && (a.before.tags || []).join(', ') !== (a.after?.tags || []).join(', ') ? h('div.muted', 'quick notes: ', (a.before.tags || []).join(', ') || 'none', ' → ', (a.after?.tags || []).join(', ') || 'none') : null,
+      a.before && (a.before.comment || '') !== (a.after?.comment || '') ? h('div.muted', 'comment: “', a.before.comment || '', '” → “', a.after?.comment || '', '”') : null);
     case 'score.submit': return h('span', h('b', a.username), ` submitted a score for ${pl}`);
     case 'participant.checkin': return h('span', h('b', a.username), ` checked in ${a.label}`);
     case 'participant.signup': return h('span', h('b', 'Online sign-up: '), a.label);
@@ -3619,7 +3639,7 @@ function importBox() {
 // ============================================================ app updates
 // The app is saved on the device so it works offline. When a new version is published, the service worker
 // downloads it in the background; once it's ready we offer a reload (never forced: someone may be mid-score).
-const APP_VERSION = 'spotlight-v50'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'spotlight-v51'; // keep in step with VERSION in sw.js
 function showUpdateBar() {
   if (document.getElementById('update-bar')) return;
   const bar = h('div#update-bar.update-bar', { role: 'status' },
