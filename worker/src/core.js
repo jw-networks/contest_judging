@@ -695,6 +695,30 @@ export class Contest {
 
   // ---------- contestant feedback (never says which judge gave what)
   /** For one entry: per round, the average total, average per category, quick notes (most-ticked first) and, optionally, comments. */
+  judgeResultsOpen(c) { return c.judgeResults === 'live' || (c.judgeResults === 'locked' && !!c.scoresLocked); }
+  /** Each entry's average total and average per category, from counted (non-guest), submitted sheets. Nothing else. */
+  standings(c) {
+    const d = this.db.data;
+    const crits = Object.values(d.criteria).filter(x => x.contestId === c.id && !x.deleted).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const parts = Object.values(d.participants).filter(p => p.contestId === c.id && !p.deleted && !OUT_STATUSES.includes(p.status) && !['pending', 'waitlisted'].includes(p.status));
+    const total = s => crits.reduce((t, k) => t + (s.values?.[k.id] ?? 0) * (k.weight ?? 1), 0);
+    const avg = xs => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+    const byP = new Map();
+    for (const s of Object.values(d.scores)) {
+      if (s.deleted || !s.submitted || !crits.some(k => s.values?.[k.id] != null) || !this.countsScore(s)) continue;
+      const key = s.participantId + '|' + (s.round === 'final' ? 'final' : '');
+      (byP.get(key) || byP.set(key, []).get(key)).push(s);
+    }
+    const round = fin => parts.filter(p => !fin || p.finalist).map(p => {
+      const scs = byP.get(p.id + '|' + (fin ? 'final' : '')) || [];
+      return { id: p.id, number: p.number, name: p.name || '', title: p.title || '', character: p.character || '', division: p.division || '', heat: p.heat || null,
+        n: scs.length, avg: avg(scs.map(total)), critAvg: Object.fromEntries(crits.map(k => [k.id, avg(scs.map(s => s.values?.[k.id]).filter(v => v != null))])) };
+    });
+    const hasFinal = (c.heats || 0) > 0 && parts.some(p => p.finalist);
+    return { contestId: c.id, at: Date.now(), locked: !!c.scoresLocked, divisions: c.divisions || [],
+      crits: crits.map(k => ({ id: k.id, name: k.name, max: k.max, weight: k.weight ?? 1 })),
+      rows: round(false), finalRows: hasFinal ? round(true) : null };
+  }
   feedbackFor(p, { comments = true } = {}) {
     const c = this.db.data.contests[p.contestId];
     const crits = Object.values(this.db.data.criteria).filter(x => x.contestId === p.contestId && !x.deleted).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
@@ -914,6 +938,8 @@ ${r.comments.length ? `<p style="margin:0 0 6px;font-size:13px;font-weight:700;l
         if (has('archived')) p.archived = !!patch.archived;
         // Contestant feedback: released = shown on their private entry page; comments = include judges' written comments.
         if (has('feedback') && patch.feedback && typeof patch.feedback === 'object') p.feedback = { released: !!patch.feedback.released, comments: patch.feedback.comments !== false };
+        // Judges' results view: off, once scoring is locked, or always (while they're still scoring).
+        if (has('judgeResults') && ['off', 'locked', 'live'].includes(patch.judgeResults)) p.judgeResults = patch.judgeResults;
         break;
       case 'criteria':
         if (has('contestId')) p.contestId = str(patch.contestId, 64);
@@ -1595,6 +1621,18 @@ ${r.comments.length ? `<p style="margin:0 0 6px;font-size:13px;font-weight:700;l
       if (after < before) await this.store.delete(Array.from({ length: before - after }, (_, i) => 'audit:' + (after + i)));
       this.audit(actor, 'contest.delete', { label: `${c.name} (${c.type}, ${parts.length} entries)` });
       return json(200, { ok: true });
+    }
+
+    // ---- standings: averages only (no judge names, no individual sheets, no comments). For judges when the contest allows it.
+    const sm = url.pathname.match(/^\/api\/contests\/([\w-]+)\/standings$/);
+    if (sm && req.method === 'GET') {
+      const actor = await this.requireUser(req);
+      const c = this.contest(sm[1]);
+      if (!c) throw new HttpError(404, 'No such contest');
+      const r = this.roleIn(actor, c.id);
+      const open = this.judgeResultsOpen(c);
+      if (!['admin', 'lead', 'viewer'].includes(r) && !(r === 'judge' && open)) throw new HttpError(403, 'Results aren\'t shared with judges for this contest');
+      return json(200, this.standings(c));
     }
 
     // ---- contest people: admins and that contest's leads

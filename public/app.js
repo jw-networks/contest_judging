@@ -601,6 +601,7 @@ const ROUTES = {
   stage: { title: 'Stage', short: 'Stage', icon: 'stage', roles: ['admin', 'lead', 'coordinator'], cosplay: true, view: viewStage },
   review: { title: 'Score review', short: 'Review', icon: 'review', roles: ['admin', 'lead'], view: viewReview },
   judge: { title: 'Scoring', short: 'Scoring', icon: 'judge', roles: ['judge'], view: viewJudge },
+  standings: { title: 'Results', short: 'Results', icon: 'results', roles: ['judge'], when: () => judgeResultsOpen(), view: viewStandings },
   tech: { title: 'Tech booth', short: 'Tech', icon: 'tech', roles: ['tech', 'admin', 'lead', 'coordinator'], navFor: ['tech'], cosplay: true, view: () => viewShow('tech') },
   emcee: { title: 'Emcee', short: 'Emcee', icon: 'emcee', roles: ['emcee', 'admin', 'lead', 'coordinator'], navFor: ['emcee'], cosplay: true, view: () => viewShow('emcee') },
   setup: { title: 'Contest setup', short: 'Setup', icon: 'setup', roles: ['admin', 'lead'], view: viewSetup },
@@ -609,7 +610,9 @@ const ROUTES = {
   platform: { title: 'Spotlight platform', short: 'Platform', icon: 'globe', global: true, platform: true, view: viewPlatform },
 };
 const TABS_MAX = 4; // bottom bar on phones: first 4 screens, the rest under "More"
-function routeAllowed(v) { return v.platform ? !!S.account?.user.platform : v.global ? canAdmin() : (!!curId() && v.roles.includes(role()) && !(v.cosplay && isMakers())); }
+function routeAllowed(v) { return v.platform ? !!S.account?.user.platform : v.global ? canAdmin() : (!!curId() && v.roles.includes(role()) && !(v.cosplay && isMakers()) && (!v.when || v.when())); }
+// Judges' results view: the lead chooses off / once scoring is locked / always.
+const judgeResultsOpen = (st = settings()) => st.judgeResults === 'live' || (st.judgeResults === 'locked' && !!st.scoresLocked);
 function home() {
   if (!curId()) return S.account?.user.platform && !Object.keys(S.data.contests).length ? 'platform' : canAdmin() ? 'admin' : 'none';
   const r = role();
@@ -1832,8 +1835,67 @@ function viewResults() {
           h('td.r', h('b', fmt1(r.avg))),
           h('td.r.muted', r.avg != null && max ? Math.round(r.avg / max * 100) + '%' : '—'),
           guests ? h('td.r.guest-col', r.guestN ? fmt1(r.guestAvg) : '—') : null))))))) : h('div.panel.muted', 'No scores yet.'),
+    canEdit ? judgeResultsSetting() : null,
     canEdit ? feedbackPanel() : null,
     h('p.small.muted', 'Average = mean of each judge\'s weighted total. Ties are flagged, not broken automatically.' + (guests ? ' Guest judges\' scores are shown in the Guest column and don\'t count toward the average, ranking or feedback.' : '') + (canEdit ? ' Click a row to see or adjust individual scores.' : '')));
+}
+
+// ============================================================ results for judges (averages only, fetched from the server)
+// Judges never receive other judges' score sheets; the server sends each entry's averages and nothing else.
+function loadStandings(force) {
+  const cid = curId(), have = ui.standings;
+  if (!force && have && have.contestId === cid && Date.now() - have.at < 30000) return;
+  if (S.net !== 'online' || ui.standingsLoading) return;
+  ui.standingsLoading = true;
+  api(`/api/contests/${encodeURIComponent(cid)}/standings`, null, { token: S.account.token })
+    .then(r => { ui.standings = r; ui.standingsErr = ''; })
+    .catch(e => { ui.standingsErr = e.message; })
+    .finally(() => { ui.standingsLoading = false; if (route().name === 'standings') render(); });
+}
+function rankRows(rows) {
+  const scored = rows.filter(r => r.avg != null).sort((a, b) => b.avg - a.avg);
+  scored.forEach((r, i) => { r.rank = i && Math.abs(scored[i - 1].avg - r.avg) < 1e-9 ? scored[i - 1].rank : i + 1; });
+  scored.forEach(r => { r.tie = scored.filter(x => x.rank === r.rank).length > 1; });
+  return [...scored, ...rows.filter(r => r.avg == null).sort(byNum)];
+}
+function viewStandings() {
+  const W = WORDS();
+  loadStandings();
+  const d = ui.standings && ui.standings.contestId === curId() ? ui.standings : null;
+  const st = settings();
+  if (!d) return h('div.panel.muted', ui.standingsErr ? `Couldn't load results: ${ui.standingsErr}` : S.net !== 'online' ? 'Results need a connection. They\'ll load when you\'re back online.' : 'Loading results…');
+  const final = d.finalRows && ui.standingsRound === 'final';
+  const rows = final ? d.finalRows : d.rows;
+  const max = d.crits.reduce((a, c) => a + c.max * (c.weight ?? 1), 0);
+  const byDiv = {};
+  for (const r of rows) (byDiv[final ? 'Finals' : r.division || 'All'] ||= []).push(r);
+  const divOrder = final ? ['Finals'] : [...(d.divisions || []), ...Object.keys(byDiv).filter(x => !(d.divisions || []).includes(x))].filter(x => byDiv[x]);
+  return h('div.stack',
+    d.finalRows ? h('div.round-pick.results-rounds', { role: 'tablist' }, [['heats', 'Heats'], ['final', 'Finals']].map(([k, label]) =>
+      h('button', { type: 'button', role: 'tab', class: (final ? 'final' : 'heats') === k ? 'on' : '', onclick: () => { ui.standingsRound = k; render(); } }, label))) : null,
+    h('div.panel.row.between',
+      h('p.small.muted', { style: { margin: 0 } }, `Average of the judges' submitted scores for each ${W.one}, overall and per category. It doesn't show who gave what.${st.scoresLocked ? '' : ' Scoring is still open, so these can change.'}`),
+      h('button.btn.sm', { disabled: S.net !== 'online' || ui.standingsLoading, onclick: () => loadStandings(true) }, ui.standingsLoading ? 'Refreshing…' : 'Refresh')),
+    rows.some(r => r.avg != null) ? divOrder.map(div => h('div.panel',
+      divOrder.length > 1 || div !== 'All' ? h('h3', div) : null,
+      h('div.table-wrap', h('table',
+        h('thead', h('tr', h('th', 'Rank'), h('th', '#'), h('th', W.One), h('th.r', 'Average'), d.crits.map(c => h('th.r', { title: `${c.name} (out of ${c.max})` }, c.name.split(/[ /]/)[0])))),
+        h('tbody', rankRows(byDiv[div]).map(r => h('tr',
+          h('td', r.rank ? h('span', h('span.rank', { class: r.rank <= 3 ? 'r' + r.rank : '' }, r.rank), r.tie ? h('span.badge.tie', { style: { marginLeft: '.4rem' } }, 'tie') : null) : h('span.muted', '—')),
+          h('td.mono', r.number),
+          h('td', h('div', r.title || r.name), h('div.small.muted', r.title ? (r.name ? 'by ' + r.name : '') : r.character)),
+          h('td.r', h('b', fmt1(r.avg)), h('div.small.muted', max ? `of ${max}` : '')),
+          d.crits.map(c => h('td.r', fmt1(r.critAvg[c.id])))))))))) : h('div.panel.muted', 'No submitted scores yet.'),
+    h('p.small.muted', `Updated ${new Date(d.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`));
+}
+function judgeResultsSetting() {
+  const st = settings(), v = st.judgeResults || 'off';
+  return h('div.panel.stack.no-print',
+    h('h3', 'Results for judges'),
+    h('p.small.muted', 'Let judges see each entry\'s average score overall and per category, on a Results tab. They never see individual judges\' scores, names or comments. Guest judges\' scores aren\'t included.'),
+    h('label.field', h('span', 'Judges can see results'), h('select', { onchange: e => mutate('contests', curId(), { judgeResults: e.target.value }) },
+      [['off', 'No'], ['locked', 'Once scoring is locked'], ['live', 'Always, even while scoring (they may be swayed by the averages)']].map(([k, l]) => h('option', { value: k, selected: v === k }, l)))),
+    v === 'locked' && !st.scoresLocked ? h('p.small.muted', 'They\'ll see it when you lock scoring above.') : null);
 }
 
 // ============================================================ printing (feedback sheets, paper score cards)
@@ -3639,7 +3701,7 @@ function importBox() {
 // ============================================================ app updates
 // The app is saved on the device so it works offline. When a new version is published, the service worker
 // downloads it in the background; once it's ready we offer a reload (never forced: someone may be mid-score).
-const APP_VERSION = 'spotlight-v51'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'spotlight-v52'; // keep in step with VERSION in sw.js
 function showUpdateBar() {
   if (document.getElementById('update-bar')) return;
   const bar = h('div#update-bar.update-bar', { role: 'status' },
