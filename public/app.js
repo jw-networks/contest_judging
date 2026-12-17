@@ -2070,7 +2070,7 @@ function feedbackFor(p, { comments = settings().feedback?.comments !== false } =
   const crits = criteria();
   const order = quickNotes();
   const out = [];
-  for (const round of [null, 'final']) {
+  for (const round of [null]) { // main round only, as on the server: finals feedback would reveal who made the finals
     const all = Object.values(S.data.scores).filter(s => s.participantId === p.id && !s.deleted && s.submitted && roundOf(s) === round && crits.some(k => s.values?.[k.id] != null));
     const scs = all.filter(countsScore); // averages: judges only; notes and comments: guest judges' too
     if (!scs.length) continue;
@@ -2103,9 +2103,9 @@ function feedbackSheet(p) {
   const st = settings();
   const ev = eventName();
   return h('section.sheet.fb-sheet',
-    h('div.fb-top', h('div', h('div.fb-kicker', [ev, st.name].filter(Boolean).join(' · ')), h('h1', 'Judges\' feedback')), h('div.fb-num', '#' + (p.number || '?'))),
+    h('div.fb-top', h('div', h('div.fb-kicker', [ev, st.name].filter(Boolean).join(' · ')), h('h1', 'Judges\' feedback'))),
     h('div.fb-who', h('b', p.title || p.name || ''), h('span', p.title ? (p.name ? ' by ' + p.name : '') : (p.character ? ' as ' + p.character : ''), p.series && !p.title ? ` (${p.series})` : '')),
-    feedbackBody(feedbackFor(p), heatsOn()),
+    feedbackBody(feedbackFor(p), false),
     h('p.fb-foot', 'Scores are averaged across all judges. Thank you for entering!'));
 }
 function feedbackPanel() {
@@ -2975,8 +2975,10 @@ function contestantEntry(e, save) {
       e.editable ? h('div', btn) : null);
   }
   return [
-    h('span.kicker', 'Your entry'), h('div.big-num', '#' + e.number),
+    // Once feedback is out, a big "#14" next to scores reads like a placing, so the number moves to a plain line.
+    h('span.kicker', 'Your entry'), e.feedback?.length ? null : h('div.big-num', '#' + e.number),
     h('h2', e.title || e.name), h('p.muted', [e.character, e.title ? e.name : ''].filter(Boolean).join(' · ')),
+    e.feedback?.length && e.number ? h('p', h('b', 'Contestant number: '), e.number) : null,
     h('p', h('b', 'Status: '), word, e.heat ? ` · heat ${e.heat}` : ''),
     e.photos ? h('p.small.muted', `${e.photos} photo${e.photos === 1 ? '' : 's'} sent.`) : null,
     stageBox,
@@ -3705,7 +3707,7 @@ function importBox() {
 // ============================================================ app updates
 // The app is saved on the device so it works offline. When a new version is published, the service worker
 // downloads it in the background; once it's ready we offer a reload (never forced: someone may be mid-score).
-const APP_VERSION = 'spotlight-v53'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'spotlight-v54'; // keep in step with VERSION in sw.js
 function showUpdateBar() {
   if (document.getElementById('update-bar')) return;
   const bar = h('div#update-bar.update-bar', { role: 'status' },

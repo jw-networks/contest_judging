@@ -466,7 +466,7 @@ export class Contest {
       status: p.status, heat: (c.heats || 0) > 0 && p.status !== 'waitlisted' ? p.heat || null : null, waitlistPos: p.status === 'waitlisted' ? this.waitlistPos(p) : null,
       photos: (p.photos || []).length, signupAt: p.signupAt, loginId: p.loginId || null,
       pronunciation: p.pronunciation || '', intro: p.intro || '', editable: this.selfEditable(p, c),
-      ...(c.feedback?.released ? { feedback: this.feedbackFor(p, { comments: c.feedback.comments !== false }), heats: (c.heats || 0) > 0 } : {}) };
+      ...(c.feedback?.released ? { feedback: this.feedbackFor(p, { comments: c.feedback.comments !== false }), heats: false } : {}) };
   }
   selfUpdate(p, c, body) {
     if (!this.selfEditable(p, c)) throw new HttpError(409, 'You can\'t change this any more: your entry has been on stage, or the contest is closed. Ask the organizers.');
@@ -724,7 +724,8 @@ export class Contest {
     const crits = Object.values(this.db.data.criteria).filter(x => x.contestId === p.contestId && !x.deleted).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     const order = c?.quickNotes || [];
     const rounds = [];
-    for (const round of [null, 'final']) {
+    // Main round only: everyone gets the same kind of feedback. Finals sheets would show who made the finals (a placing).
+    for (const round of [null]) {
       const all = Object.values(this.db.data.scores).filter(s => s.participantId === p.id && !s.deleted && s.submitted && (s.round === 'final' ? 'final' : null) === round
         && crits.some(k => s.values?.[k.id] != null));
       const scs = all.filter(s => this.countsScore(s)); // averages: judges only (guest judges don't count)
@@ -750,7 +751,7 @@ export class Contest {
     const rounds = this.feedbackFor(p, { comments: c?.feedback?.comments !== false });
     const esc = x => String(x ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
     const f1 = n => n == null ? '–' : (Math.round(n * 10) / 10).toString();
-    const heats = (c?.heats || 0) > 0;
+    const heats = false; // one round of feedback, no round headings
     let html = '', text = '';
     for (const r of rounds) {
       const head = heats ? (r.round === 'final' ? 'Finals' : 'Heats') : '';
@@ -761,7 +762,7 @@ ${r.notes.length ? `<p style="margin:0 0 6px;font-size:13px;font-weight:700;lett
 ${r.comments.length ? `<p style="margin:0 0 6px;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#0f8a9b">Judges' comments</p>${r.comments.map(t => `<p style="margin:0 0 10px;padding:8px 12px;border-left:3px solid #18b4c9;background:#f6f8f9;font-size:15px;line-height:1.5;color:#1b1f24;white-space:pre-wrap">${esc(t)}</p>`).join('')}` : ''}`;
       text += `${head ? `\n${head}\n` : ''}Average score: ${f1(r.total)} out of ${f1(r.max)}\n${r.categories.map(k => `  ${k.name}: ${f1(k.avg)} / ${k.max}`).join('\n')}\n${r.notes.length ? `What the judges noticed: ${r.notes.join(', ')}\n` : ''}${r.comments.length ? `Judges' comments:\n${r.comments.map(t => '  - ' + t).join('\n')}\n` : ''}`;
     }
-    return { rounds, contest, event, msg: message({ kicker: event || contest, title: `Your judges' feedback`, big: p.number ? '#' + p.number : '',
+    return { rounds, contest, event, msg: message({ kicker: event || contest, title: `Your judges' feedback`, big: '', // no entry number: it reads like a placing
       lines: [`${p.title || p.character || p.name || ''}${p.title || p.character ? ' · ' : ''}${contest}${event ? ` at ${event}` : ''}`, 'Thank you for entering! Here is how the judges scored you. Scores are averaged across all judges.'],
       block: { html, text }, after: ['Congratulations on your entry, and we hope to see you next time.'] }) };
   }
