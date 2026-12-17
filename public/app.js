@@ -1561,6 +1561,10 @@ function scoreTotal(sc, crits = criteria()) {
 const maxTotal = (crits = criteria()) => crits.reduce((a, c) => a + c.max * (c.weight ?? 1), 0);
 
 // The signed-in judge's own standings, from their own scores only (drafts included), ranked within each division.
+// Results are grouped by the categories/divisions listed in Setup. An entry whose saved one is no longer listed
+// (e.g. the list was cleared) is ranked with everyone else instead of in a group of its own. Display only: entries keep their value.
+const rankGroup = (p, list = settings().divisions || []) => p.division && list.includes(p.division) ? p.division : '';
+const ungroupedLabel = (list = settings().divisions || []) => list.length ? 'No ' + WORDS().division.toLowerCase() : 'All ' + WORDS().many;
 // Ties share a place (1, 2, 2, 4). Returns Map participantId -> { rank, of, division, total, tied }.
 // opts.round: which round's score sheets to use (default: the round on screen). opts.group: one label for everyone.
 function myRanking(list, crits = criteria(), opts = {}) {
@@ -1571,7 +1575,7 @@ function myRanking(list, crits = criteria(), opts = {}) {
     if (!sc || sc.deleted) continue;
     const t = scoreTotal(sc, crits);
     if (!t.filled) continue;
-    const d = opts.group ?? (heatsOn() ? heatLabel(judgeRound()) : (p.division || ''));
+    const d = opts.group ?? (heatsOn() ? heatLabel(judgeRound()) : rankGroup(p));
     if (!groups.has(d)) groups.set(d, []);
     groups.get(d).push({ p, total: t.total });
   }
@@ -1605,14 +1609,14 @@ function judgeItem(p, { crits, stg, offline, rankInfo, inRanking, medalInfo, onP
 function judgeRankingList(list, ctx) {
   const ranks = myRanking(list, ctx.crits);
   if (!ranks.size) return h('p.muted', `Your ranking fills in as you score. It only uses your own scores, and only you can see it.`);
-  const divs = heatsOn() ? [heatLabel(judgeRound())] : [...new Set(list.map(p => p.division || ''))];
+  const divs = heatsOn() ? [heatLabel(judgeRound())] : [...new Set(list.map(p => rankGroup(p)))];
   const order = heatsOn() ? divs : (st => [...st.divisions || [], ...divs.filter(d => !(st.divisions || []).includes(d))])(settings());
   const many = new Set([...ranks.values()].map(r => r.division)).size > 1;
   const unscored = list.filter(p => !ranks.has(p.id));
   return h('div',
     order.filter(d => [...ranks.values()].some(r => r.division === d)).map(d => {
       const rows = list.filter(p => ranks.get(p.id)?.division === d).sort((a, b) => ranks.get(a.id).rank - ranks.get(b.id).rank || ranks.get(b.id).total - ranks.get(a.id).total);
-      return h('div', many || d ? h('div.rank-div', d || 'No division') : null, h('div.list', rows.map(p => judgeItem(p, { ...ctx, rankInfo: ranks.get(p.id) }))));
+      return h('div', many || d ? h('div.rank-div', d || ungroupedLabel()) : null, h('div.list', rows.map(p => judgeItem(p, { ...ctx, rankInfo: ranks.get(p.id) }))));
     }),
     unscored.length ? h('div', h('div.rank-div', 'Not scored yet'), h('div.list', unscored.map(p => judgeItem(p, { ...ctx, inRanking: true })))) : null,
     h('p.small.muted', { style: { marginTop: '.6rem' } }, 'Only your own scores, including drafts. Final results average all judges, so they can differ.'));
@@ -1774,7 +1778,7 @@ function computeResults(includeDrafts, round = null) {
     return { p, n: scs.length, avg, critAvg, scores: scs, guestAvg: mean(gs.map(s => scoreTotal(s, crits).total)), guestN: gs.length };
   });
   const byDiv = {};
-  rows.forEach(r => { (byDiv[heatsOn() ? (final ? 'Finals' : 'All heats combined') : (r.p.division || 'No division')] ||= []).push(r); });
+  rows.forEach(r => { (byDiv[heatsOn() ? (final ? 'Finals' : 'All heats combined') : (rankGroup(r.p) || ungroupedLabel())] ||= []).push(r); });
   for (const list of Object.values(byDiv)) {
     list.sort((a, b) => (b.avg ?? -1) - (a.avg ?? -1) || byNum(a.p, b.p));
     list.forEach((r, i) => {
@@ -1868,7 +1872,7 @@ function viewStandings() {
   const rows = final ? d.finalRows : d.rows;
   const max = d.crits.reduce((a, c) => a + c.max * (c.weight ?? 1), 0);
   const byDiv = {};
-  for (const r of rows) (byDiv[final ? 'Finals' : r.division || 'All'] ||= []).push(r);
+  for (const r of rows) (byDiv[final ? 'Finals' : rankGroup(r, d.divisions || []) || ungroupedLabel(d.divisions || [])] ||= []).push(r);
   const divOrder = final ? ['Finals'] : [...(d.divisions || []), ...Object.keys(byDiv).filter(x => !(d.divisions || []).includes(x))].filter(x => byDiv[x]);
   return h('div.stack',
     d.finalRows ? h('div.round-pick.results-rounds', { role: 'tablist' }, [['heats', 'Heats'], ['final', 'Finals']].map(([k, label]) =>
@@ -1877,7 +1881,7 @@ function viewStandings() {
       h('p.small.muted', { style: { margin: 0 } }, `Average of the judges' submitted scores for each ${W.one}, overall and per category. It doesn't show who gave what.${st.scoresLocked ? '' : ' Scoring is still open, so these can change.'}`),
       h('button.btn.sm', { disabled: S.net !== 'online' || ui.standingsLoading, onclick: () => loadStandings(true) }, ui.standingsLoading ? 'Refreshing…' : 'Refresh')),
     rows.some(r => r.avg != null) ? divOrder.map(div => h('div.panel',
-      divOrder.length > 1 || div !== 'All' ? h('h3', div) : null,
+      divOrder.length > 1 ? h('h3', div) : null,
       h('div.table-wrap', h('table',
         h('thead', h('tr', h('th', 'Rank'), h('th', '#'), h('th', W.One), h('th.r', 'Average'), d.crits.map(c => h('th.r', { title: `${c.name} (out of ${c.max})` }, c.name.split(/[ /]/)[0])))),
         h('tbody', rankRows(byDiv[div]).map(r => h('tr',
@@ -3701,7 +3705,7 @@ function importBox() {
 // ============================================================ app updates
 // The app is saved on the device so it works offline. When a new version is published, the service worker
 // downloads it in the background; once it's ready we offer a reload (never forced: someone may be mid-score).
-const APP_VERSION = 'spotlight-v52'; // keep in step with VERSION in sw.js
+const APP_VERSION = 'spotlight-v53'; // keep in step with VERSION in sw.js
 function showUpdateBar() {
   if (document.getElementById('update-bar')) return;
   const bar = h('div#update-bar.update-bar', { role: 'status' },
